@@ -1,0 +1,42 @@
+# model: Creta
+# source: https://www.hyundai.com/in/en/find-a-car/creta/price
+# scraped: 2026-12-09 (Firecrawl cache dated 2026-12-08), ex-showroom INR, national price page
+# note: Matte colour option +5000 on select mono-tone trims
+Creta 1.5 MPi Petrol MT E|1095700
+Creta 1.5 MPi Petrol MT EX|1211700
+Creta 1.5 MPi Petrol MT EX(O)|1319200
+Creta 1.5 MPi Petrol MT S(O)|1425700
+Creta 1.5 MPi Petrol MT S(O) Knight Edition|1444200
+Creta 1.5 MPi Petrol IVT EX(O)|1454700
+Creta 1.5 MPi Petrol MT SX|1509400
+Creta 1.5 MPi Petrol MT SX DT|1524400
+Creta 1.5 MPi Petrol IVT S(O)|1570700
+Creta 1.5 MPi Petrol MT SX Premium|1639200
+Creta 1.5 MPi Petrol MT SX Premium DT|1654200
+Creta 1.5 MPi Petrol MT King|1727800
+Creta 1.5 MPi Petrol MT King DT|1742800
+Creta 1.5 MPi Petrol IVT SX Premium|1783700
+Creta 1.5 MPi Petrol IVT SX Premium DT|1798700
+Creta 1.5 MPi Petrol IVT King|1868800
+Creta 1.5 MPi Petrol IVT King Knight Edition|1883300
+Creta 1.5 MPi Petrol IVT King DT|1883800
+Creta 1.5 MPi Petrol IVT King Lounge|1921700
+Creta 1.5 MPi Petrol IVT King Lounge DT|1936700
+Creta 1.5 Turbo Petrol DCT King|1991300
+Creta 1.5 Turbo Petrol DCT King DT|2006300
+Creta 1.5 CRDi Diesel MT DSL E|1269000
+Creta 1.5 CRDi Diesel MT DSL EX|1381000
+Creta 1.5 CRDi Diesel MT DSL EX(O)|1488200
+Creta 1.5 CRDi Diesel MT DSL S(O)|1599700
+Creta 1.5 CRDi Diesel MT DSL S(O) Knight Edition|1618200
+Creta 1.5 CRDi Diesel AT DSL EX(O)|1623200
+Creta 1.5 CRDi Diesel AT DSL S(O)|1744700
+Creta 1.5 CRDi Diesel MT DSL SX Premium|1807700
+Creta 1.5 CRDi Diesel MT DSL SX Premium DT|1822700
+Creta 1.5 CRDi Diesel MT DSL King|1895300
+Creta 1.5 CRDi Diesel MT DSL King DT|1910300
+Creta 1.5 CRDi Diesel AT DSL King|1983300
+Creta 1.5 CRDi Diesel AT DSL King DT|1998300
+Creta 1.5 CRDi Diesel AT DSL King Knight Edition|2016800
+Creta 1.5 CRDi Diesel AT DSL King Lounge|2033200
+Creta 1.5 CRDi Diesel AT DSL King Lounge DT|2048200

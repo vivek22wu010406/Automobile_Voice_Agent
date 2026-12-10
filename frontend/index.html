@@ -1,0 +1,1278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apex Horizon Motors — AI Voice Agent</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .container {
+      width: 100%;
+      max-width: 780px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.35rem; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 0.9rem; }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .badges { margin-top: 10px; }
+    .badge {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.6);
+    }
+    .badge.ok { border-color: var(--success); color: var(--success); }
+    .badge.off { border-color: var(--warn); color: var(--warn); }
+    button, select {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 9px 14px;
+      cursor: pointer;
+    }
+    select {
+      background: var(--bg);
+      color: var(--text);
+    }
+    button {
+      background: #0284c7;
+      color: white;
+      border: none;
+      font-weight: 600;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    button.danger { background: var(--danger); }
+    .status-line {
+      font-size: 0.88rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .status-line strong { color: var(--text); }
+    .feed {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 180px;
+      max-height: 460px;
+      overflow-y: auto;
+    }
+    .turn {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: rgba(15, 23, 42, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    audio { width: 100%; height: 36px; }
+    .error-box {
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid var(--danger);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.88rem;
+      display: none;
+    }
+    button.live-btn { background: #16a34a; }
+    .vad-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .vad-pill {
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.75);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .vad-pill.speaking { border-color: var(--success); color: var(--success); }
+    .vad-pill.agent { border-color: var(--accent); color: var(--accent); }
+    .vad-pill.barge { border-color: var(--warn); color: var(--warn); }
+    .meter-track {
+      flex: 1;
+      height: 8px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #22c55e, #38bdf8);
+      transition: width 40ms linear;
+    }
+    .partial-box {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px dashed var(--border);
+      background: rgba(15, 23, 42, 0.45);
+      font-size: 0.88rem;
+      color: var(--muted);
+      min-height: 36px;
+    }
+    .partial-box strong { color: var(--text); }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .metric-tile {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.55);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .metric-tile strong {
+      display: block;
+      font-size: 0.98rem;
+      color: var(--accent);
+      margin-top: 2px;
+    }
+    details.fallback-panel summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <h1>Automobile Dealership AI Voice Agent</h1>
+      <p class="subtitle">Speak into your microphone to inquire about vehicles, prices, stock, showroom hours, or test drives.</p>
+      <div class="row badges" id="healthBadges">
+        <span class="badge">Checking backend health...</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <button id="newSessionBtn" type="button">New Session</button>
+        <button id="endSessionBtn" type="button" class="secondary" disabled>End Session</button>
+        <label for="languageSelect" class="subtitle">Language:</label>
+        <select id="languageSelect">
+          <option value="unknown" selected>Auto-detect (English / Telugu)</option>
+          <option value="en-IN">English (en-IN)</option>
+          <option value="te-IN">Telugu (te-IN)</option>
+        </select>
+      </div>
+      <div class="status-line">
+        Session: <strong id="sessionDisplay">Auto-created on first voice turn</strong>
+        &nbsp;|&nbsp; Status: <strong id="stateDisplay">Ready</strong>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="label" style="margin-bottom: 8px;">Full-Duplex Live Conversation (Hands-Free + Barge-In)</div>
+      <div class="row">
+        <button id="startLiveBtn" type="button" class="live-btn">Start Live Conversation</button>
+        <button id="stopLiveBtn" type="button" class="danger" disabled>Stop Live Conversation</button>
+      </div>
+      <div class="vad-row">
+        <span class="vad-pill" id="vadPill">Mic Idle</span>
+        <div class="meter-track"><div class="meter-fill" id="vadMeterFill"></div></div>
+      </div>
+      <div class="partial-box" id="livePartialBox">
+        Click <strong>Start Live Conversation</strong> — speak naturally at any time and interrupt the AI mid-sentence without pressing Stop.
+      </div>
+      <div class="metrics-grid">
+        <div class="metric-tile">
+          Interruption &rarr; Audio Stop Latency
+          <strong id="bargeInMetric">No interruption yet</strong>
+        </div>
+        <div class="metric-tile">
+          End-of-Utterance &rarr; First Spoken Answer
+          <strong id="eouAnswerMetric">Waiting for first live turn</strong>
+        </div>
+      </div>
+      <div class="error-box" id="errorBox" style="margin-top:10px;"></div>
+    </section>
+
+    <section class="card">
+      <details class="fallback-panel">
+        <summary>Manual Push-to-Talk &amp; File Upload (Fallback Mode)</summary>
+        <div class="row" style="margin-top: 10px;">
+          <button id="startRecBtn" type="button">Start Recording</button>
+          <button id="stopRecBtn" type="button" class="danger" disabled>Stop &amp; Send</button>
+          <input id="fileInput" type="file" accept="audio/*" style="display:none" />
+          <button id="uploadBtn" type="button" class="secondary">Upload Audio File</button>
+        </div>
+        <div class="status-line" id="micStatus">Manual fallback: click <strong>Start Recording</strong> or upload a WAV file.</div>
+      </details>
+    </section>
+
+    <section class="card">
+      <div class="label" style="margin-bottom: 10px;">Conversation Transcript &amp; Audio Playback</div>
+      <div class="feed" id="conversationFeed">
+        <p class="subtitle" id="emptyHint">No turns recorded yet.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const healthBadges = document.getElementById("healthBadges");
+    const newSessionBtn = document.getElementById("newSessionBtn");
+    const endSessionBtn = document.getElementById("endSessionBtn");
+    const languageSelect = document.getElementById("languageSelect");
+    const sessionDisplay = document.getElementById("sessionDisplay");
+    const stateDisplay = document.getElementById("stateDisplay");
+    const startRecBtn = document.getElementById("startRecBtn");
+    const stopRecBtn = document.getElementById("stopRecBtn");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const fileInput = document.getElementById("fileInput");
+    const micStatus = document.getElementById("micStatus");
+    const errorBox = document.getElementById("errorBox");
+    const conversationFeed = document.getElementById("conversationFeed");
+    const startLiveBtn = document.getElementById("startLiveBtn");
+    const stopLiveBtn = document.getElementById("stopLiveBtn");
+    const vadPill = document.getElementById("vadPill");
+    const vadMeterFill = document.getElementById("vadMeterFill");
+    const livePartialBox = document.getElementById("livePartialBox");
+    const bargeInMetric = document.getElementById("bargeInMetric");
+    const eouAnswerMetric = document.getElementById("eouAnswerMetric");
+
+    let activeSessionId = null;
+    let audioContext = null;
+    let mediaStream = null;
+    let scriptProcessor = null;
+    let sourceNode = null;
+    let recordedChunks = [];
+    let recordingSampleRate = 16000;
+
+    // ---------- Speech playback queue (Web Audio API) ----------
+    // Single controlled AudioContext timeline with turn_id fencing and sample-accurate
+    // tracking of which sentences actually played before a barge-in interruption.
+    class SpeechPlayer {
+      constructor() {
+        this.ctx = null;
+        this.nextTime = 0;
+        this.sources = [];
+        this.entries = []; // { src, turnId, sentenceIndex, startAt, endAt }
+        this.invalidatedTurns = new Set();
+      }
+
+      ensureContext() {
+        if (!this.ctx) {
+          this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (this.ctx.state === "suspended") {
+          this.ctx.resume();
+        }
+        return this.ctx;
+      }
+
+      perfTimeOf(ctxTime) {
+        return performance.now() + (ctxTime - this.ctx.currentTime) * 1000;
+      }
+
+      isPlaying() {
+        if (!this.ctx || this.sources.length === 0) return false;
+        return this.ctx.currentTime < this.nextTime - 0.015;
+      }
+
+      invalidateTurn(turnId) {
+        if (typeof turnId === "number") {
+          this.invalidatedTurns.add(turnId);
+        }
+      }
+
+      playPcm16(bytes, sampleRate, meta = null) {
+        if (meta && typeof meta.turnId === "number" && this.invalidatedTurns.has(meta.turnId)) {
+          return null;
+        }
+        const ctx = this.ensureContext();
+        const sampleCount = Math.floor(bytes.byteLength / 2);
+        if (sampleCount === 0) return null;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+        const buffer = ctx.createBuffer(1, sampleCount, sampleRate);
+        const channel = buffer.getChannelData(0);
+        for (let i = 0; i < sampleCount; i++) {
+          channel[i] = view.getInt16(i * 2, true) / 32768;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+        const startAt = Math.max(ctx.currentTime + 0.025, this.nextTime);
+        src.start(startAt);
+        const endAt = startAt + buffer.duration;
+        this.nextTime = endAt;
+        this.sources.push(src);
+        const entry = {
+          src,
+          turnId: meta ? meta.turnId : null,
+          sentenceIndex: meta && typeof meta.sentenceIndex === "number" ? meta.sentenceIndex : null,
+          startAt,
+          endAt,
+        };
+        this.entries.push(entry);
+        src.onended = () => {
+          this.sources = this.sources.filter((s) => s !== src);
+        };
+        return { startAt, endAt, startPerf: this.perfTimeOf(startAt) };
+      }
+
+      heardSentenceIndices(turnId) {
+        if (!this.ctx) return [];
+        const now = this.ctx.currentTime;
+        const heard = new Set();
+        for (const e of this.entries) {
+          if (e.turnId === turnId && e.sentenceIndex !== null && e.startAt <= now + 0.04) {
+            heard.add(e.sentenceIndex);
+          }
+        }
+        return Array.from(heard).sort((a, b) => a - b);
+      }
+
+      endPerf() {
+        return this.ctx ? this.perfTimeOf(Math.max(this.nextTime, this.ctx.currentTime)) : performance.now();
+      }
+
+      stopAll(turnId = null) {
+        const heard = turnId !== null ? this.heardSentenceIndices(turnId) : [];
+        if (turnId !== null) {
+          this.invalidateTurn(turnId);
+        }
+        for (const s of this.sources) {
+          try { s.stop(0); } catch (_e) { /* already stopped */ }
+          try { s.disconnect(); } catch (_e) { /* ignore */ }
+        }
+        this.sources = [];
+        this.entries = [];
+        this.nextTime = this.ctx ? this.ctx.currentTime : 0;
+        return heard;
+      }
+    }
+
+    // Parse a PCM16 WAV without trusting header sizes (streaming TTS WAVs use placeholder lengths).
+    function parseWavPcm16(arrayBuffer) {
+      const view = new DataView(arrayBuffer);
+      const tag = (o) => String.fromCharCode(view.getUint8(o), view.getUint8(o + 1), view.getUint8(o + 2), view.getUint8(o + 3));
+      if (arrayBuffer.byteLength < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE") {
+        throw new Error("Unsupported audio returned by server");
+      }
+      let offset = 12;
+      let sampleRate = 8000;
+      while (offset + 8 <= arrayBuffer.byteLength) {
+        const id = tag(offset);
+        const size = view.getUint32(offset + 4, true);
+        if (id === "fmt ") {
+          sampleRate = view.getUint32(offset + 12, true);
+        } else if (id === "data") {
+          const start = offset + 8;
+          return { sampleRate, pcm: new Uint8Array(arrayBuffer, start, arrayBuffer.byteLength - start) };
+        }
+        offset += 8 + size + (size % 2);
+      }
+      throw new Error("WAV data chunk not found");
+    }
+
+    function base64ToBytes(b64) {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    function encodePcm16Wav(pcmChunks, sampleRate) {
+      const total = pcmChunks.reduce((n, c) => n + c.byteLength, 0);
+      const buffer = new ArrayBuffer(44 + total);
+      const view = new DataView(buffer);
+      const w = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      w(0, "RIFF"); view.setUint32(4, 36 + total, true); w(8, "WAVE"); w(12, "fmt ");
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true); w(36, "data"); view.setUint32(40, total, true);
+      const out = new Uint8Array(buffer, 44);
+      let pos = 0;
+      for (const c of pcmChunks) { out.set(c, pos); pos += c.byteLength; }
+      return new Blob([buffer], { type: "audio/wav" });
+    }
+
+    const player = new SpeechPlayer();
+    let ackAudio = null; // { sampleRate, pcm }
+    let greetingAudio = null; // { sampleRate, pcm }
+
+    async function loadAckAudio() {
+      try {
+        const res = await fetch("/api/v1/voice/ack");
+        if (!res.ok) throw new Error(`ack ${res.status}`);
+        ackAudio = parseWavPcm16(await res.arrayBuffer());
+      } catch (err) {
+        ackAudio = null; // Acknowledgement is optional; the answer still plays.
+        console.warn("[ack-audio] unavailable:", err.message);
+      }
+    }
+
+    async function loadGreetingAudio() {
+      try {
+        const res = await fetch("/api/v1/voice/greeting");
+        if (!res.ok) throw new Error(`greeting ${res.status}`);
+        greetingAudio = parseWavPcm16(await res.arrayBuffer());
+      } catch (err) {
+        greetingAudio = null; // Greeting audio is optional; text greeting still displays.
+        console.warn("[greeting-audio] unavailable:", err.message);
+      }
+    }
+
+    function playAcknowledgement() {
+      if (!ackAudio) return null;
+      return player.playPcm16(ackAudio.pcm, ackAudio.sampleRate);
+    }
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = "block";
+    }
+
+    function clearError() {
+      errorBox.textContent = "";
+      errorBox.style.display = "none";
+    }
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const items = [
+          ["Claude LLM", data.anthropic_configured],
+          ["Sarvam STT", data.sarvam_configured],
+          ["Cartesia TTS", data.cartesia_configured],
+        ];
+        healthBadges.innerHTML = items
+          .map(([label, ok]) => `<span class="badge ${ok ? "ok" : "off"}">${label}: ${ok ? "Configured" : "Key Missing"}</span>`)
+          .join("");
+      } catch (_err) {
+        healthBadges.innerHTML = '<span class="badge off">Backend unreachable</span>';
+      }
+    }
+
+    async function startNewSession() {
+      clearError();
+      // Unlock Web Audio synchronously inside the button click gesture and halt any prior playback.
+      player.stopAll();
+      player.ensureContext();
+      try {
+        const res = await fetch("/api/v1/agent/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to start session");
+        activeSessionId = data.session_id;
+        sessionDisplay.textContent = activeSessionId;
+        stateDisplay.textContent = "Active";
+        endSessionBtn.disabled = false;
+        conversationFeed.innerHTML = `<div class="turn"><div class="label">Agent Greeting</div><div>${escapeHtml(data.greeting)}</div></div>`;
+        if (!greetingAudio) {
+          await loadGreetingAudio();
+        }
+        if (greetingAudio) {
+          player.playPcm16(greetingAudio.pcm, greetingAudio.sampleRate);
+        }
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    async function endCurrentSession() {
+      if (!activeSessionId) return;
+      clearError();
+      try {
+        const res = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(activeSessionId)}/end`, {
+          method: "POST",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to end session");
+        stateDisplay.textContent = "Ended";
+        endSessionBtn.disabled = true;
+        activeSessionId = null;
+        sessionDisplay.textContent = "Ended (click New Session to start fresh)";
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    async function startRecording() {
+      clearError();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError("Browser microphone access is unavailable. Try Upload Audio File instead.");
+        return;
+      }
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        recordingSampleRate = audioContext.sampleRate;
+        sourceNode = audioContext.createMediaStreamSource(mediaStream);
+        scriptProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+        recordedChunks = [];
+
+        scriptProcessor.onaudioprocess = (event) => {
+          const input = event.inputBuffer.getChannelData(0);
+          recordedChunks.push(new Float32Array(input));
+        };
+
+        sourceNode.connect(scriptProcessor);
+        scriptProcessor.connect(audioContext.destination);
+
+        startRecBtn.disabled = true;
+        stopRecBtn.disabled = false;
+        stateDisplay.textContent = "Recording...";
+        micStatus.textContent = "Listening... Click Stop & Send when finished speaking.";
+      } catch (err) {
+        showError("Microphone permission denied or unavailable: " + err.message);
+      }
+    }
+
+    async function stopAndSendRecording() {
+      stopRecBtn.disabled = true;
+      startRecBtn.disabled = false;
+      stateDisplay.textContent = "Processing...";
+      micStatus.textContent = "Encoding audio and sending to voice pipeline...";
+
+      try {
+        if (scriptProcessor) scriptProcessor.disconnect();
+        if (sourceNode) sourceNode.disconnect();
+        if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
+        if (audioContext) await audioContext.close();
+
+        const wavBlob = encodePcmWav(recordedChunks, recordingSampleRate);
+        await submitVoiceBlob(wavBlob, "mic_recording.wav");
+      } catch (err) {
+        showError(err.message);
+        stateDisplay.textContent = "Ready";
+      }
+    }
+
+    function encodePcmWav(chunks, sampleRate) {
+      const totalLength = chunks.reduce((sum, arr) => sum + arr.length, 0);
+      const buffer = new ArrayBuffer(44 + totalLength * 2);
+      const view = new DataView(buffer);
+
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + totalLength * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // Mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, totalLength * 2, true);
+
+      let offset = 44;
+      for (const chunk of chunks) {
+        for (let i = 0; i < chunk.length; i++) {
+          const clamped = Math.max(-1, Math.min(1, chunk[i]));
+          view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+          offset += 2;
+        }
+      }
+      return new Blob([buffer], { type: "audio/wav" });
+    }
+
+    function createStreamingTurnCard() {
+      const hint = document.getElementById("emptyHint");
+      if (hint) hint.remove();
+
+      const turnDiv = document.createElement("div");
+      turnDiv.className = "turn";
+
+      const userLabel = document.createElement("div");
+      userLabel.className = "label";
+      userLabel.textContent = "You (Transcribing...)";
+
+      const transcriptEl = document.createElement("div");
+      transcriptEl.textContent = "...";
+
+      const agentLabel = document.createElement("div");
+      agentLabel.className = "label";
+      agentLabel.textContent = "Dealership Agent";
+
+      const replyEl = document.createElement("div");
+      replyEl.textContent = "Checking dealership records...";
+
+      const toolsMeta = document.createElement("div");
+      toolsMeta.className = "meta";
+      toolsMeta.textContent = "Tools: pending";
+
+      const serverMeta = document.createElement("div");
+      serverMeta.className = "meta";
+      serverMeta.textContent = "Server: processing...";
+
+      const browserMeta = document.createElement("div");
+      browserMeta.className = "meta";
+      browserMeta.textContent = "Browser: starting...";
+
+      const audioEl = document.createElement("audio");
+      audioEl.controls = true;
+      audioEl.style.display = "none";
+
+      turnDiv.append(userLabel, transcriptEl, agentLabel, replyEl, toolsMeta, serverMeta, browserMeta, audioEl);
+      conversationFeed.appendChild(turnDiv);
+      conversationFeed.scrollTop = conversationFeed.scrollHeight;
+
+      return { turnDiv, userLabel, transcriptEl, replyEl, toolsMeta, serverMeta, browserMeta, audioEl };
+    }
+
+    async function submitVoiceBlob(blob, filename) {
+      clearError();
+      const t0 = performance.now();
+      const formData = new FormData();
+      formData.append("file", blob, filename);
+      if (activeSessionId) {
+        formData.append("session_id", activeSessionId);
+      }
+      formData.append("language_code", languageSelect.value);
+
+      // Start backend streaming processing FIRST, then play the cached acknowledgement in parallel.
+      player.stopAll();
+      player.ensureContext();
+      const requestPromise = fetch("/api/v1/voice/chat/stream", { method: "POST", body: formData });
+      const ack = playAcknowledgement();
+      const clientMetrics = {
+        ack_start_ms: ack ? Math.round(ack.startPerf - t0) : null,
+        ack_end_ms: ack ? Math.round(player.perfTimeOf(ack.endAt) - t0) : null,
+        transcript_ms: null,
+        first_text_ms: null,
+        first_audio_received_ms: null,
+        first_answer_play_ms: null,
+        stream_complete_ms: null,
+        playback_done_ms: null,
+      };
+
+      stateDisplay.textContent = "Transcribing...";
+      micStatus.textContent = "Transcribing speech and checking dealership tools...";
+
+      try {
+        const res = await requestPromise;
+        if (!res.ok) {
+          let detail = `Request failed (${res.status})`;
+          try {
+            const errJson = await res.json();
+            if (errJson && errJson.detail) detail = errJson.detail;
+          } catch (_e) {
+            const txt = await res.text();
+            if (txt) detail = txt;
+          }
+          throw new Error(detail);
+        }
+
+        if (!res.body) {
+          throw new Error("Streaming response body is unavailable in this browser.");
+        }
+
+        const card = createStreamingTurnCard();
+        card.browserMeta.textContent = `Browser: Ack ${clientMetrics.ack_start_ms ?? "-"}ms (ends ${clientMetrics.ack_end_ms ?? "-"}ms) | streaming...`;
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let lineBuffer = "";
+        const spokenSentences = [];
+        const pcmChunks = [];
+        let streamSampleRate = 8000;
+        let serverMetrics = null;
+        let usedTools = [];
+        let streamError = null;
+
+        const handleEvent = (event) => {
+          const nowMs = Math.round(performance.now() - t0);
+          switch (event.type) {
+            case "transcript": {
+              clientMetrics.transcript_ms = nowMs;
+              card.userLabel.textContent = `You (${event.language || "unknown"})`;
+              card.transcriptEl.textContent = event.text || "";
+              stateDisplay.textContent = "Checking...";
+              break;
+            }
+            case "tool_start": {
+              const names = Array.isArray(event.names) ? event.names : [];
+              usedTools.push(...names);
+              card.toolsMeta.textContent = `Tools (running): ${names.join(", ")}`;
+              micStatus.textContent = `Running dealership tools: ${names.join(", ")}...`;
+              break;
+            }
+            case "tool_done": {
+              const names = (event.timings || []).map((t) => `${t.name} (${t.ms}ms, ${t.mode})`);
+              if (names.length) {
+                card.toolsMeta.textContent = `Tools: ${names.join(", ")}`;
+              }
+              break;
+            }
+            case "text": {
+              if (clientMetrics.first_text_ms === null) {
+                clientMetrics.first_text_ms = nowMs;
+              }
+              spokenSentences.push(event.text);
+              card.replyEl.textContent = spokenSentences.join(" ");
+              stateDisplay.textContent = "Speaking...";
+              conversationFeed.scrollTop = conversationFeed.scrollHeight;
+              break;
+            }
+            case "audio": {
+              const pcm = base64ToBytes(event.pcm_b64);
+              streamSampleRate = event.sample_rate || streamSampleRate;
+              pcmChunks.push(pcm);
+              const scheduled = player.playPcm16(pcm, streamSampleRate);
+              if (clientMetrics.first_audio_received_ms === null) {
+                clientMetrics.first_audio_received_ms = nowMs;
+                clientMetrics.first_answer_play_ms = scheduled ? Math.round(scheduled.startPerf - t0) : nowMs;
+                card.browserMeta.textContent =
+                  `Browser: Ack ${clientMetrics.ack_start_ms ?? "-"}ms | First chunk ${clientMetrics.first_audio_received_ms}ms | ` +
+                  `First spoken answer ${clientMetrics.first_answer_play_ms}ms | streaming...`;
+              }
+              break;
+            }
+            case "metrics": {
+              serverMetrics = event.metrics || null;
+              if (serverMetrics) {
+                card.serverMeta.textContent =
+                  `Server: Preprocess ${serverMetrics.preprocess_ms ?? "-"}ms | STT ${serverMetrics.stt_ms ?? "-"}ms | ` +
+                  `1st Claude token ${serverMetrics.first_claude_token_ms ?? "-"}ms | ` +
+                  `1st sentence ${serverMetrics.first_speakable_text_ms ?? "-"}ms | ` +
+                  `1st TTS chunk ${serverMetrics.first_audio_chunk_ms ?? "-"}ms | ` +
+                  `Total ${serverMetrics.total_ms ?? "-"}ms`;
+              }
+              break;
+            }
+            case "error": {
+              streamError = event.detail || "Voice streaming error";
+              showError(streamError);
+              break;
+            }
+            case "done": {
+              clientMetrics.stream_complete_ms = nowMs;
+              clientMetrics.playback_done_ms = Math.round(player.endPerf() - t0);
+              if (event.session_id) {
+                activeSessionId = event.session_id;
+                sessionDisplay.textContent = activeSessionId;
+                endSessionBtn.disabled = false;
+              }
+              const turnLabel = event.turn_count ? `Turn ${event.turn_count}` : "Turn";
+              card.userLabel.textContent = `You (${turnLabel} \u2022 ${event.detected_language || "unknown"})`;
+              if (event.reply_text) {
+                card.replyEl.textContent = event.reply_text;
+              } else if (!spokenSentences.length && streamError) {
+                card.replyEl.textContent = `Error: ${streamError}`;
+              }
+              const finalTools = Array.isArray(event.tools_used) && event.tools_used.length
+                ? event.tools_used.join(", ")
+                : (usedTools.length ? usedTools.join(", ") : "none");
+              if (!card.toolsMeta.textContent.includes("ms,")) {
+                card.toolsMeta.textContent = `Tools: ${finalTools}`;
+              }
+              card.browserMeta.textContent =
+                `Browser: Ack ${clientMetrics.ack_start_ms ?? "-"}ms | ` +
+                `1st audio chunk ${clientMetrics.first_audio_received_ms ?? "-"}ms | ` +
+                `1st spoken answer ${clientMetrics.first_answer_play_ms ?? "-"}ms | ` +
+                `Stream done ${clientMetrics.stream_complete_ms}ms | ` +
+                `Playback done ${clientMetrics.playback_done_ms}ms`;
+
+              if (pcmChunks.length > 0) {
+                const replayUrl = URL.createObjectURL(encodePcm16Wav(pcmChunks, streamSampleRate));
+                card.audioEl.src = replayUrl;
+                card.audioEl.style.display = "block";
+              }
+              stateDisplay.textContent = streamError ? "Error" : `${turnLabel} Complete`;
+              micStatus.textContent = streamError ? "Please try speaking again." : "Ready for your next question.";
+              conversationFeed.scrollTop = conversationFeed.scrollHeight;
+              break;
+            }
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          lineBuffer += decoder.decode(value, { stream: true });
+          let newlineIdx;
+          while ((newlineIdx = lineBuffer.indexOf("\n")) !== -1) {
+            const rawLine = lineBuffer.slice(0, newlineIdx).trim();
+            lineBuffer = lineBuffer.slice(newlineIdx + 1);
+            if (rawLine) {
+              handleEvent(JSON.parse(rawLine));
+            }
+          }
+        }
+        lineBuffer += decoder.decode();
+        if (lineBuffer.trim()) {
+          handleEvent(JSON.parse(lineBuffer.trim()));
+        }
+      } catch (err) {
+        showError(err.message);
+        stateDisplay.textContent = "Error";
+        micStatus.textContent = "Please try speaking again.";
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // ---------- Full-Duplex Real-Time Mode (AudioWorklet + VAD + WebSocket) ----------
+    let duplexWs = null;
+    let duplexCaptureCtx = null;
+    let duplexMicStream = null;
+    let duplexWorkletNode = null;
+    let duplexActive = false;
+    let currentDuplexTurnId = null;
+    const duplexTurnCards = new Map();
+
+    // Browser VAD state (20 ms frames @ 16 kHz)
+    const PRE_ROLL_MAX_FRAMES = 15; // 300 ms pre-roll ring buffer
+    let preRollFrames = [];
+    let noiseFloorDb = -52;
+    let vadSpeaking = false;
+    let speechStreak = 0;
+    let silenceStreak = 0;
+    let speechOnsetPerf = null;
+    let lastEouPerf = null;
+
+    function resetVadState() {
+      preRollFrames = [];
+      noiseFloorDb = -52;
+      vadSpeaking = false;
+      speechStreak = 0;
+      silenceStreak = 0;
+      speechOnsetPerf = null;
+      lastEouPerf = null;
+    }
+
+    function setVadPill(text, cls = "") {
+      vadPill.textContent = text;
+      vadPill.className = cls ? `vad-pill ${cls}` : "vad-pill";
+    }
+
+    function getOrCreateDuplexTurnCard(turnId, userText = "") {
+      if (duplexTurnCards.has(turnId)) {
+        return duplexTurnCards.get(turnId);
+      }
+      const card = createStreamingTurnCard();
+      card.userLabel.textContent = `You (Live Turn #${turnId})`;
+      card.transcriptEl.textContent = userText || "...";
+      const state = {
+        card,
+        sentences: [],
+        pcmChunks: [],
+        sampleRate: 8000,
+        firstSpokenRecorded: false,
+        eouRefPerf: lastEouPerf || performance.now(),
+        cancelled: false,
+      };
+      duplexTurnCards.set(turnId, state);
+      return state;
+    }
+
+    function onWorkletFrame({ pcmBuffer, rmsDb, zcr }) {
+      if (!duplexActive || !duplexWs || duplexWs.readyState !== WebSocket.OPEN) return;
+
+      // Update live energy meter (-60 dB -> 0%, -12 dB -> 100%)
+      const pct = Math.max(0, Math.min(100, ((rmsDb + 60) / 48) * 100));
+      vadMeterFill.style.width = `${pct.toFixed(1)}%`;
+
+      const aiPlaying = player.isPlaying();
+      const speechBandOk = zcr >= 0.008 && zcr <= 0.42;
+
+      // Adapt ambient noise floor only during quiet non-playback periods
+      if (!vadSpeaking && !aiPlaying && rmsDb < noiseFloorDb + 6) {
+        noiseFloorDb = Math.max(-65, Math.min(-32, noiseFloorDb * 0.96 + rmsDb * 0.04));
+      } else if (!vadSpeaking && !aiPlaying && rmsDb < -36) {
+        noiseFloorDb = Math.max(-65, Math.min(-32, noiseFloorDb * 0.992 + rmsDb * 0.008));
+      }
+
+      // Stricter threshold while AI audio is playing to reject speaker echo / light taps
+      const thresholdDb = aiPlaying
+        ? Math.max(-34, noiseFloorDb + 13)
+        : Math.max(-44, noiseFloorDb + 8);
+      const onsetFramesNeeded = aiPlaying ? 6 : 3; // 120 ms during playback, 60 ms when quiet
+      const isSpeechFrame = rmsDb >= thresholdDb && speechBandOk;
+
+      if (isSpeechFrame) {
+        if (speechStreak === 0) {
+          speechOnsetPerf = performance.now();
+        }
+        speechStreak += 1;
+        silenceStreak = 0;
+
+        if (!vadSpeaking && speechStreak >= onsetFramesNeeded) {
+          vadSpeaking = true;
+          if (aiPlaying) {
+            // BARGE-IN: stop current audio immediately and fence off stale turn chunks!
+            const confirmPerf = performance.now();
+            const interruptedId = currentDuplexTurnId;
+            const heardIndices = player.stopAll(interruptedId);
+            const stoppedPerf = performance.now();
+            const confirmToStopMs = (stoppedPerf - confirmPerf).toFixed(1);
+            const onsetToStopMs = (stoppedPerf - (speechOnsetPerf || confirmPerf)).toFixed(1);
+
+            bargeInMetric.textContent = `${onsetToStopMs} ms (mute exec: ${confirmToStopMs} ms)`;
+            setVadPill("Interrupted! Listening...", "barge");
+            stateDisplay.textContent = "Customer Speaking (Barge-In)";
+
+            duplexWs.send(
+              JSON.stringify({
+                type: "barge_in",
+                turn_id: interruptedId,
+                played_indices: heardIndices,
+                reason: "browser_vad",
+                preserve_unspoken_prefix: heardIndices.length === 0,
+              })
+            );
+            // Flush 300 ms pre-roll so the first syllable of the interruption reaches Sarvam intact.
+            for (const oldBuf of preRollFrames) {
+              duplexWs.send(oldBuf);
+            }
+            preRollFrames = [];
+          } else {
+            setVadPill("Customer Speaking", "speaking");
+            stateDisplay.textContent = "Listening to you...";
+          }
+        }
+      } else {
+        speechStreak = 0;
+        if (vadSpeaking) {
+          silenceStreak += 1;
+          if (silenceStreak >= 22) { // ~440 ms of silence marks browser EOU
+            vadSpeaking = false;
+            silenceStreak = 0;
+            lastEouPerf = performance.now();
+            setVadPill("Processing...", "agent");
+            duplexWs.send(JSON.stringify({ type: "speech_end" }));
+          }
+        } else if (aiPlaying) {
+          setVadPill("Agent Speaking (Speak to interrupt)", "agent");
+        } else {
+          setVadPill("Listening", "");
+        }
+      }
+
+      if (aiPlaying && !vadSpeaking) {
+        // Buffer in 300 ms pre-roll instead of streaming speaker echo to Sarvam
+        preRollFrames.push(pcmBuffer);
+        if (preRollFrames.length > PRE_ROLL_MAX_FRAMES) {
+          preRollFrames.shift();
+        }
+      } else {
+        duplexWs.send(pcmBuffer);
+      }
+    }
+
+    function handleDuplexServerEvent(event) {
+      switch (event.type) {
+        case "session_ready": {
+          activeSessionId = event.session_id;
+          sessionDisplay.textContent = activeSessionId;
+          endSessionBtn.disabled = false;
+          stateDisplay.textContent = `Live (${event.stt_mode})`;
+          setVadPill("Listening", "");
+          livePartialBox.innerHTML = "<strong>Listening...</strong> Ask about any vehicle, variant, price, or test drive.";
+          break;
+        }
+        case "stt_partial": {
+          if (event.text) {
+            livePartialBox.innerHTML = `Hearing: <strong>${escapeHtml(event.text)}</strong>`;
+          }
+          break;
+        }
+        case "stt_final": {
+          if (event.text) {
+            lastEouPerf = lastEouPerf || performance.now();
+            livePartialBox.innerHTML = `Recognized: <strong>${escapeHtml(event.text)}</strong> <span class="meta">(STT final +${event.eou_stt_ms ?? 0}ms)</span>`;
+          }
+          break;
+        }
+        case "turn_started": {
+          currentDuplexTurnId = event.turn_id;
+          const st = getOrCreateDuplexTurnCard(event.turn_id, event.user_text);
+          st.eouRefPerf = lastEouPerf || performance.now();
+          st.card.transcriptEl.textContent = event.user_text;
+          stateDisplay.textContent = "Thinking...";
+          break;
+        }
+        case "ack": {
+          if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id)) break;
+          if (ackAudio && !vadSpeaking) {
+            player.playPcm16(ackAudio.pcm, ackAudio.sampleRate, { turnId: event.turn_id, sentenceIndex: null });
+          }
+          break;
+        }
+        case "tool_start": {
+          const st = duplexTurnCards.get(event.turn_id);
+          if (!st || st.cancelled) break;
+          st.card.toolsMeta.textContent = `Tools (running): ${(event.names || []).join(", ")}`;
+          break;
+        }
+        case "tool_done": {
+          const st = duplexTurnCards.get(event.turn_id);
+          if (!st || st.cancelled) break;
+          const summary = (event.timings || []).map((t) => `${t.name} (${t.ms}ms, ${t.mode})`).join(", ");
+          if (summary) st.card.toolsMeta.textContent = `Tools: ${summary}`;
+          break;
+        }
+        case "text": {
+          if (player.invalidatedTurns.has(event.turn_id)) break;
+          const st = getOrCreateDuplexTurnCard(event.turn_id);
+          st.sentences.push(event.text);
+          st.card.replyEl.textContent = st.sentences.join(" ");
+          conversationFeed.scrollTop = conversationFeed.scrollHeight;
+          break;
+        }
+        case "audio": {
+          if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id) || vadSpeaking) {
+            break;
+          }
+          const st = getOrCreateDuplexTurnCard(event.turn_id);
+          const pcm = base64ToBytes(event.pcm_b64);
+          st.sampleRate = event.sample_rate || st.sampleRate;
+          st.pcmChunks.push(pcm);
+          const scheduled = player.playPcm16(pcm, st.sampleRate, {
+            turnId: event.turn_id,
+            sentenceIndex: event.index,
+          });
+          if (scheduled && !st.firstSpokenRecorded) {
+            st.firstSpokenRecorded = true;
+            const eouToPlayMs = Math.max(0, Math.round(scheduled.startPerf - st.eouRefPerf));
+            eouAnswerMetric.textContent = `${eouToPlayMs} ms (server chunk: ${event.ms} ms)`;
+            st.card.browserMeta.textContent = `Live Browser: EOU -> 1st spoken answer ${eouToPlayMs} ms`;
+            stateDisplay.textContent = "Agent Speaking";
+            setVadPill("Agent Speaking (Speak to interrupt)", "agent");
+          }
+          break;
+        }
+        case "turn_cancelled": {
+          player.invalidateTurn(event.turn_id);
+          const st = duplexTurnCards.get(event.turn_id);
+          if (st) {
+            st.cancelled = true;
+            st.card.serverMeta.textContent = `Interrupted & cancelled (${event.reason})`;
+            if (st.pcmChunks.length > 0) {
+              st.card.audioEl.src = URL.createObjectURL(encodePcm16Wav(st.pcmChunks, st.sampleRate));
+              st.card.audioEl.style.display = "block";
+            }
+          }
+          break;
+        }
+        case "turn_metrics": {
+          const st = duplexTurnCards.get(event.turn_id);
+          if (!st) break;
+          const m = event.metrics || {};
+          st.card.serverMeta.textContent =
+            `Server (from EOU): STT +${m.eou_to_transcript_ms ?? "-"}ms | ` +
+            `1st token ${m.eou_to_first_claude_token_ms ?? "-"}ms | ` +
+            `1st sentence ${m.eou_to_first_text_ms ?? "-"}ms | ` +
+            `1st TTS chunk ${m.eou_to_first_audio_ms ?? "-"}ms | ` +
+            `Complete ${m.eou_to_complete_ms ?? "-"}ms`;
+          break;
+        }
+        case "turn_done": {
+          const st = duplexTurnCards.get(event.turn_id);
+          if (!st || st.cancelled) break;
+          if (event.reply_text) st.card.replyEl.textContent = event.reply_text;
+          if (!st.card.toolsMeta.textContent.includes("ms,")) {
+            const tools = (event.tools_used || []).length ? event.tools_used.join(", ") : "none";
+            st.card.toolsMeta.textContent = `Tools: ${tools}`;
+          }
+          if (st.pcmChunks.length > 0) {
+            st.card.audioEl.src = URL.createObjectURL(encodePcm16Wav(st.pcmChunks, st.sampleRate));
+            st.card.audioEl.style.display = "block";
+          }
+          stateDisplay.textContent = "Live (Listening)";
+          conversationFeed.scrollTop = conversationFeed.scrollHeight;
+          break;
+        }
+        case "error": {
+          if (event.detail) showError(event.detail);
+          break;
+        }
+      }
+    }
+
+    async function startLiveConversation() {
+      clearError();
+      if (duplexActive) return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError("Browser microphone access is unavailable.");
+        return;
+      }
+
+      try {
+        player.ensureContext();
+        resetVadState();
+
+        duplexMicStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
+
+        duplexCaptureCtx = new (window.AudioContext || window.webkitAudioContext)();
+        await duplexCaptureCtx.audioWorklet.addModule("/static/audio-capture-worklet.js");
+        const micSource = duplexCaptureCtx.createMediaStreamSource(duplexMicStream);
+        duplexWorkletNode = new AudioWorkletNode(duplexCaptureCtx, "dealership-audio-capture");
+        const silentGain = duplexCaptureCtx.createGain();
+        silentGain.gain.value = 0;
+
+        duplexWorkletNode.port.onmessage = (e) => onWorkletFrame(e.data);
+        micSource.connect(duplexWorkletNode);
+        duplexWorkletNode.connect(silentGain);
+        silentGain.connect(duplexCaptureCtx.destination);
+
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const params = new URLSearchParams({
+          language_code: languageSelect.value === "unknown" ? "auto" : languageSelect.value,
+          input_sample_rate: "16000",
+        });
+        if (activeSessionId) {
+          params.set("session_id", activeSessionId);
+        }
+
+        duplexWs = new WebSocket(`${proto}//${window.location.host}/api/v1/voice/ws?${params.toString()}`);
+        duplexWs.onmessage = (msg) => {
+          try {
+            handleDuplexServerEvent(JSON.parse(msg.data));
+          } catch (_err) { /* ignore malformed frame */ }
+        };
+        duplexWs.onerror = () => showError("Live WebSocket connection encountered an error.");
+        duplexWs.onclose = () => {
+          if (duplexActive) stopLiveConversation();
+        };
+
+        duplexActive = true;
+        startLiveBtn.disabled = true;
+        stopLiveBtn.disabled = false;
+        startRecBtn.disabled = true;
+        stateDisplay.textContent = "Connecting Live...";
+        setVadPill("Connecting...", "");
+      } catch (err) {
+        showError("Could not start live conversation: " + err.message);
+        await stopLiveConversation();
+      }
+    }
+
+    async function stopLiveConversation() {
+      duplexActive = false;
+      player.stopAll(currentDuplexTurnId);
+      if (duplexWorkletNode) {
+        try { duplexWorkletNode.disconnect(); } catch (_e) {}
+        duplexWorkletNode = null;
+      }
+      if (duplexMicStream) {
+        duplexMicStream.getTracks().forEach((t) => t.stop());
+        duplexMicStream = null;
+      }
+      if (duplexCaptureCtx) {
+        try { await duplexCaptureCtx.close(); } catch (_e) {}
+        duplexCaptureCtx = null;
+      }
+      if (duplexWs) {
+        try { duplexWs.close(); } catch (_e) {}
+        duplexWs = null;
+      }
+      vadMeterFill.style.width = "0%";
+      setVadPill("Mic Idle", "");
+      startLiveBtn.disabled = false;
+      stopLiveBtn.disabled = true;
+      startRecBtn.disabled = false;
+      stateDisplay.textContent = "Ready";
+      livePartialBox.innerHTML = "Live conversation paused. Click <strong>Start Live Conversation</strong> to resume.";
+    }
+
+    startLiveBtn.addEventListener("click", startLiveConversation);
+    stopLiveBtn.addEventListener("click", stopLiveConversation);
+    newSessionBtn.addEventListener("click", async () => {
+      if (duplexActive) await stopLiveConversation();
+      await startNewSession();
+    });
+    endSessionBtn.addEventListener("click", async () => {
+      if (duplexActive) await stopLiveConversation();
+      await endCurrentSession();
+    });
+    startRecBtn.addEventListener("click", startRecording);
+    stopRecBtn.addEventListener("click", stopAndSendRecording);
+    uploadBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      await submitVoiceBlob(file, file.name);
+      fileInput.value = "";
+    });
+
+    loadHealth();
+    loadAckAudio();
+    loadGreetingAudio();
+  </script>
+</body>
+</html>
