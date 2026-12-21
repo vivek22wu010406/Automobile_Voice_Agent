@@ -4,11 +4,14 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+import io
 from typing import Any
+import wave
 
 from fastapi.testclient import TestClient
 
 from backend.config.settings import Settings
+from backend.database.customer_store import SQLiteCustomerStore
 from backend.database.repository import DealershipRepository
 from backend.integrations.cartesia_client import CartesiaTTSClient
 from backend.integrations.claude_client import ClaudeClient, ClaudeStreamEvent
@@ -127,6 +130,31 @@ class FakeStreamingTTS(CartesiaTTSClient):
         if stats is not None:
             stats.update({"sample_rate": 8000, "chars": len(text), "bytes": len(pcm), "ttfb_ms": 5.0, "total_ms": 8.0})
         yield pcm
+
+
+class FakeGreetingAudio:
+    """Stands in for AcknowledgementAudioCache: a 4-second greeting WAV, no speech provider."""
+
+    def __init__(self, text: str = "Hello! Thank you for contacting Test Motors. How may I assist you today?",
+                 error: Exception | None = None) -> None:
+        self.text = text
+        self.calls = 0
+        self._error = error
+
+    async def get_audio(self) -> bytes:
+        self.calls += 1
+        if self._error:
+            raise self._error
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(b"\x01\x00" * 32000)
+        return buf.getvalue()
+
+    async def prewarm(self) -> None:
+        await self.get_audio()
 
 
 def make_duplex_settings() -> Settings:
@@ -389,12 +417,12 @@ async def test_scenario_3_6_mid_utterance_requirement_change_and_no_duplicate_bo
                 await asyncio.sleep(1.5)
                 return
             if "petrol creta" in last.lower() and "diesel automatic" in last.lower():
-                yield ClaudeStreamEvent(kind="text", text="The Creta SX Diesel Automatic is 17.45 lakh ex-showroom with one unit in stock.")
+                yield ClaudeStreamEvent(kind="text", text="The Creta SX Diesel Automatic has one unit in stock.")
                 yield ClaudeStreamEvent(
                     kind="message_complete",
                     message=FakeMessage(
                         stop_reason="end_turn",
-                        content=[FakeTextBlock(text="The Creta SX Diesel Automatic is 17.45 lakh ex-showroom with one unit in stock.")],
+                        content=[FakeTextBlock(text="The Creta SX Diesel Automatic has one unit in stock.")],
                     ),
                 )
                 return
@@ -447,7 +475,7 @@ async def test_scenario_3_6_mid_utterance_requirement_change_and_no_duplicate_bo
         nonlocal done_count
         if ev.get("type") == "turn_done":
             done_count += 1
-            if "17.45 lakh" in ev.get("reply_text", ""):
+            if "SX Diesel Automatic" in ev.get("reply_text", ""):
                 merged_turn_done.set()
             if done_count >= 3:
                 final_booking_done.set()
@@ -506,6 +534,7 @@ def test_websocket_endpoint_and_worklet_static_serving() -> None:
         sarvam_client=stt,
         claude_client=ProgrammableClaude(settings, claude_handler),
         cartesia_client=tts,
+        greeting_cache=FakeGreetingAudio(),
     )
     client = TestClient(app)
 
@@ -526,6 +555,7 @@ def test_websocket_endpoint_and_worklet_static_serving() -> None:
         ready = ws.receive_json()
         assert ready["type"] == "session_ready"
         assert ready["stt_mode"] == "realtime"
+        assert ws.receive_json()["type"] == "greeting"
 
         ws.send_json({"type": "ping", "client_ts": 42.5})
         pong = ws.receive_json()
@@ -546,3 +576,97 @@ def test_websocket_endpoint_and_worklet_static_serving() -> None:
     assert "text" in received_types
     assert "audio" in received_types
     assert "turn_metrics" in received_types
+
+
+def test_only_real_speech_counts_as_an_interruption() -> None:
+    from backend.services.realtime_session import _is_substantive_interruption as substantive
+
+    # Fragments seen in a real noisy call: none of them may cancel an answer in progress.
+    for noise in ["Indiranagar.", "And.", "I mean,", "However,", "Aa idea.", "I", "Creta."]:
+        assert not substantive(noise, 3), noise
+    for speech in ["what about the diesel one", "actually diesel automatic", "Stop.", "no no", "wait", "Haan", "ledu"]:
+        assert substantive(speech, 3), speech
+
+
+async def test_noise_fragments_while_thinking_do_not_restart_the_answer() -> None:
+    """A stray word or room noise while the agent prepares its answer must not cancel that answer."""
+    settings = make_duplex_settings()
+    sessions = InMemorySessionManager()
+    stt = ProgrammableStreamingSTT(settings)
+    tts = FakeStreamingTTS(settings, per_sentence_delay=0.01)
+    thinking = asyncio.Event()
+    release = asyncio.Event()
+    done = asyncio.Event()
+    claude_calls = 0
+    store = SQLiteCustomerStore(":memory:")
+
+    async def claude_handler(system_prompt: str, messages: list[dict[str, Any]]) -> AsyncIterator[ClaudeStreamEvent]:
+        nonlocal claude_calls
+        claude_calls += 1
+        assert messages[-1]["content"] == "Suggest a petrol automatic car with good mileage"
+        thinking.set()
+        await release.wait()  # the agent is still "thinking" while noise arrives
+        text = "The i20 petrol automatic is a good option."
+        yield ClaudeStreamEvent(kind="text", text=text)
+        yield ClaudeStreamEvent(
+            kind="message_complete",
+            message=FakeMessage(stop_reason="end_turn", content=[FakeTextBlock(text=text)]),
+        )
+
+    app = create_app(
+        settings=settings,
+        session_manager=sessions,
+        sarvam_client=stt,
+        claude_client=ProgrammableClaude(settings, claude_handler),
+        cartesia_client=tts,
+        customer_store=store,
+    )
+    emitted: list[dict[str, Any]] = []
+
+    async def collect(ev: dict[str, Any]) -> None:
+        emitted.append(ev)
+        if ev.get("type") == "turn_done":
+            done.set()
+
+    duplex = DuplexVoiceSession(
+        settings=settings,
+        session_manager=sessions,
+        sarvam_client=stt,
+        orchestrator=app.state.orchestrator,
+        cartesia_client=tts,
+        send_event=collect,
+    )
+    await duplex.start()
+    try:
+        await stt.push(STTStreamEvent(kind="speech_start", utterance_idx=0))
+        await stt.push(STTStreamEvent(kind="speech_end", utterance_idx=0))
+        await stt.push(STTStreamEvent(kind="final", utterance_idx=0, text="Suggest a petrol automatic car with good mileage"))
+        await asyncio.wait_for(thinking.wait(), timeout=3.0)
+
+        # Room noise: a browser VAD trigger, a one-word partial and two fragment finals.
+        await duplex.handle_barge_in(interrupted_turn_id=1, played_indices=[], reason="browser_vad")
+        await stt.push(STTStreamEvent(kind="speech_start", utterance_idx=1))
+        await stt.push(STTStreamEvent(kind="partial", utterance_idx=1, text="Indiranagar"))
+        await stt.push(STTStreamEvent(kind="speech_end", utterance_idx=1))
+        await stt.push(STTStreamEvent(kind="final", utterance_idx=1, text="Indiranagar."))
+        await stt.push(STTStreamEvent(kind="final", utterance_idx=2, text="I mean,"))
+        await asyncio.sleep(0.3)
+        release.set()
+        await asyncio.wait_for(done.wait(), timeout=3.0)
+    finally:
+        await stt.push(None)
+        await duplex.close()
+
+    assert claude_calls == 1
+    assert not [e for e in emitted if e.get("type") == "turn_cancelled"]
+    assert [e["text"] for e in emitted if e.get("type") == "stt_ignored"] == ["Indiranagar.", "I mean,"]
+    assert tts.synthesized_texts == ["The i20 petrol automatic is a good option."]
+    assert any(e.get("type") == "audio" and e.get("turn_id") == 1 for e in emitted)
+
+    # The live voice path saves the exchange, without the ignored noise fragments.
+    (session_id,) = store.list_conversation_sessions()
+    assert [(l["speaker"], l["text"]) for l in store.list_messages(session_id)] == [
+        ("customer", "Suggest a petrol automatic car with good mileage"),
+        ("agent", "The i20 petrol automatic is a good option."),
+    ]
+    store.close()

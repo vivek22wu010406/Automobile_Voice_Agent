@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Apex Horizon Motors — AI Voice Agent</title>
+  <title>AI Voice Agent</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -305,19 +305,41 @@
       constructor() {
         this.ctx = null;
         this.nextTime = 0;
+        this.onBeforeStop = null;
+        this.paused = false;
         this.sources = [];
         this.entries = []; // { src, turnId, sentenceIndex, startAt, endAt }
         this.invalidatedTurns = new Set();
+        this.volume = null;
       }
 
       ensureContext() {
         if (!this.ctx) {
           this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+          this.volume = this.ctx.createGain();
+          this.volume.connect(this.ctx.destination);
         }
-        if (this.ctx.state === "suspended") {
+        if (this.ctx.state === "suspended" && !this.paused) {
           this.ctx.resume();
         }
         return this.ctx;
+      }
+
+      // Freezes everything scheduled; resume() carries on from the same sample.
+      pause() {
+        if (!this.ctx) return;
+        this.paused = true;
+        this.ctx.suspend();
+      }
+
+      // Speak more softly while someone keeps talking: the microphone then hears them better.
+      soften(on) {
+        if (this.volume) this.volume.gain.setTargetAtTime(on ? 0.35 : 1, this.ctx.currentTime, 0.05);
+      }
+
+      resume() {
+        this.paused = false;
+        if (this.ctx) this.ctx.resume();
       }
 
       perfTimeOf(ctxTime) {
@@ -350,7 +372,7 @@
         }
         const src = ctx.createBufferSource();
         src.buffer = buffer;
-        src.connect(ctx.destination);
+        src.connect(this.volume);
         const startAt = Math.max(ctx.currentTime + 0.025, this.nextTime);
         src.start(startAt);
         const endAt = startAt + buffer.duration;
@@ -367,7 +389,7 @@
         src.onended = () => {
           this.sources = this.sources.filter((s) => s !== src);
         };
-        return { startAt, endAt, startPerf: this.perfTimeOf(startAt) };
+        return { src, startAt, endAt, startPerf: this.perfTimeOf(startAt) };
       }
 
       heardSentenceIndices(turnId) {
@@ -382,11 +404,27 @@
         return Array.from(heard).sort((a, b) => a - b);
       }
 
+      // Share of the last started sentence that has been heard (its chunks play back to back).
+      lastSentenceFraction(turnId) {
+        const heard = this.heardSentenceIndices(turnId);
+        if (heard.length === 0) return null;
+        const now = this.ctx.currentTime;
+        let total = 0, played = 0;
+        for (const e of this.entries) {
+          if (e.turnId !== turnId || e.sentenceIndex !== heard[heard.length - 1]) continue;
+          total += e.endAt - e.startAt;
+          played += Math.max(0, Math.min(now, e.endAt) - e.startAt);
+        }
+        return total > 0 ? Math.round((played / total) * 1000) / 1000 : null;
+      }
+
       endPerf() {
         return this.ctx ? this.perfTimeOf(Math.max(this.nextTime, this.ctx.currentTime)) : performance.now();
       }
 
       stopAll(turnId = null) {
+        this.soften(false);
+        if (this.onBeforeStop) this.onBeforeStop();
         const heard = turnId !== null ? this.heardSentenceIndices(turnId) : [];
         if (turnId !== null) {
           this.invalidateTurn(turnId);
@@ -398,6 +436,7 @@
         this.sources = [];
         this.entries = [];
         this.nextTime = this.ctx ? this.ctx.currentTime : 0;
+        if (this.paused) this.resume();
         return heard;
       }
     }
@@ -449,11 +488,19 @@
 
     const player = new SpeechPlayer();
     let ackAudio = null; // { sampleRate, pcm }
-    let greetingAudio = null; // { sampleRate, pcm }
+    // The welcome greeting the server asked us to play: { ws, startAt, endAt, startPerf }, or null.
+    // The server decides when to greet; the page plays it and reports how far it got.
+    let activeGreeting = null;
+    player.onBeforeStop = () => finishGreeting();
+    // The microphone opens together with the greeting. For the first moments the browser's echo
+    // canceller has not adapted yet, so the greeting's own sound (or room noise boosted by auto-gain)
+    // looks like speech. It must not silence the greeting: interrupting needs real, sustained speech.
+    const GREETING_GRACE_MS = 2000;
+    const GREETING_ONSET_FRAMES = 15; // 300 ms of continuous speech (vs 120 ms for answers)
 
     async function loadAckAudio() {
       try {
-        const res = await fetch("/api/v1/voice/ack");
+        const res = await fetch("/api/v1/voice/ack", { cache: "no-cache" });
         if (!res.ok) throw new Error(`ack ${res.status}`);
         ackAudio = parseWavPcm16(await res.arrayBuffer());
       } catch (err) {
@@ -462,15 +509,31 @@
       }
     }
 
-    async function loadGreetingAudio() {
-      try {
-        const res = await fetch("/api/v1/voice/greeting");
-        if (!res.ok) throw new Error(`greeting ${res.status}`);
-        greetingAudio = parseWavPcm16(await res.arrayBuffer());
-      } catch (err) {
-        greetingAudio = null; // Greeting audio is optional; text greeting still displays.
-        console.warn("[greeting-audio] unavailable:", err.message);
+    function playGreeting(event, ws) {
+      conversationFeed.innerHTML = `<div class="turn"><div class="label">Agent Greeting</div><div>${escapeHtml(event.text)}</div></div>`;
+      // Fresh session: no answer turn exists yet, so speaking over the greeting just silences it.
+      currentDuplexTurnId = null;
+      answerStartedTurnId = null;
+      const played = player.playPcm16(base64ToBytes(event.pcm_b64), event.sample_rate);
+      if (!played) return;
+      activeGreeting = { ws, ...played };
+      played.src.addEventListener("ended", () => finishGreeting(played.src));
+    }
+
+    // Report the outcome once: at the natural end, or just before playback is stopped.
+    function finishGreeting(src = null) {
+      const g = activeGreeting;
+      if (!g || (src && g.src !== src)) return;
+      activeGreeting = null;
+      const now = player.ctx.currentTime;
+      if (g.ws.readyState === WebSocket.OPEN) {
+        g.ws.send(JSON.stringify({
+          type: "greeting_playback",
+          status: now >= g.endAt ? "completed" : "interrupted",
+          played_ms: Math.round(Math.max(0, Math.min(now, g.endAt) - g.startAt) * 1000),
+        }));
       }
+      if (g.ws !== duplexWs) g.ws.close(); // Speaker-only connection: its one job is done.
     }
 
     function playAcknowledgement() {
@@ -492,6 +555,7 @@
       try {
         const res = await fetch("/health");
         const data = await res.json();
+        document.title = `${data.dealership} — AI Voice Agent`;
         const items = [
           ["Claude LLM", data.anthropic_configured],
           ["Sarvam STT", data.sarvam_configured],
@@ -522,15 +586,11 @@
         sessionDisplay.textContent = activeSessionId;
         stateDisplay.textContent = "Active";
         endSessionBtn.disabled = false;
-        conversationFeed.innerHTML = `<div class="turn"><div class="label">Agent Greeting</div><div>${escapeHtml(data.greeting)}</div></div>`;
-        if (!greetingAudio) {
-          await loadGreetingAudio();
-        }
-        if (greetingAudio) {
-          player.playPcm16(greetingAudio.pcm, greetingAudio.sampleRate);
-        }
+        conversationFeed.innerHTML = "";
+        return true;
       } catch (err) {
         showError(err.message);
+        return false;
       }
     }
 
@@ -893,6 +953,28 @@
     let preRollFrames = [];
     let noiseFloorDb = -52;
     let vadSpeaking = false;
+    // Turn whose spoken answer (not just the "let me check" filler) has started playing.
+    let answerStartedTurnId = null;
+    // A sound during an answer does not pause it: a cough or the room must not stop the agent. The server
+    // decides from the recognised words whether the customer is interrupting (stop) or not (carry on).
+    let suspectTurnId = null;
+    let suspectSincePerf = 0;
+    const SUSPECT_NO_WORDS_MS = 1200; // after the sound ended
+    const SUSPECT_MAX_MS = 8000;
+    const SOFTEN_AFTER_MS = 600; // longer than a cough
+    // Speech as the speech recognition service hears it; it also notices a quiet voice.
+    let sttSpeaking = false;
+    let sttEndPerf = 0;
+    // How loud this customer usually is; people further away are quieter. Learned from accepted turns.
+    let callerDb = null;
+    let utteranceDb = [];
+    let falseAlarmDb = null; // sounds up to this level were no interruption of the current answer
+    // Turn for which the server already knows how much was played.
+    let playbackReportedTurnId = null;
+    // Answer audio that arrived while the customer was making sound; played once they stop.
+    let heldAudioEvents = [];
+    let heldAudioTimer = null;
+    const HELD_AUDIO_MAX_WAIT_MS = 1500;
     let speechStreak = 0;
     let silenceStreak = 0;
     let speechOnsetPerf = null;
@@ -906,6 +988,26 @@
       silenceStreak = 0;
       speechOnsetPerf = null;
       lastEouPerf = null;
+    }
+
+    // Turn numbers restart at 1 on every connection. Anything remembered by turn number (above all the
+    // interrupted turns, whose audio is dropped) must go, or it silences the same turns of the new call.
+    function resetTurnState() {
+      player.stopAll();
+      player.invalidatedTurns.clear();
+      duplexTurnCards.clear();
+      currentDuplexTurnId = null;
+      answerStartedTurnId = null;
+      playbackReportedTurnId = null;
+      suspectTurnId = null;
+      sttSpeaking = false;
+      sttEndPerf = 0;
+      callerDb = null;
+      utteranceDb = [];
+      falseAlarmDb = null;
+      heldAudioEvents = [];
+      clearTimeout(heldAudioTimer);
+      heldAudioTimer = null;
     }
 
     function setVadPill(text, cls = "") {
@@ -933,6 +1035,63 @@
       return state;
     }
 
+    // Someone may be interrupting: the agent keeps speaking and the recognised words decide.
+    function raiseSuspect() {
+      utteranceDb = [];
+      suspectTurnId = currentDuplexTurnId;
+      suspectSincePerf = performance.now();
+      setVadPill("Listening...", "barge");
+      stateDisplay.textContent = "Listening to you...";
+      duplexWs.send(JSON.stringify({ type: "barge_in_suspect", turn_id: suspectTurnId }));
+    }
+
+    function carryOnSpeaking(tellServer) {
+      if (suspectTurnId === null) return;
+      player.soften(false);
+      if (tellServer) duplexWs.send(JSON.stringify({ type: "playback_done", turn_id: suspectTurnId }));
+      // The same sound must not pause this answer again and again: it now has to be clearly louder.
+      // Never above the customer's own level, so they can always interrupt.
+      if (utteranceDb.length > 0) {
+        falseAlarmDb = Math.min(Math.max(...utteranceDb) + 3, callerDb === null ? -20 : callerDb - 4);
+      }
+      suspectTurnId = null;
+      vadSpeaking = false;
+      speechStreak = 0;
+      silenceStreak = 0;
+      player.resume();
+      flushHeldAudio();
+      setVadPill("Agent Speaking (Speak to interrupt)", "agent");
+      stateDisplay.textContent = "Agent Speaking";
+    }
+
+    // The server recognised real words: stop the answer and tell it how much was heard.
+    function confirmInterruption(turnId) {
+      suspectTurnId = null;
+      if (!player.isPlaying() || answerStartedTurnId !== turnId) {
+        duplexWs.send(JSON.stringify({ type: "playback_done", turn_id: turnId }));
+        return;
+      }
+      const lastFraction = player.lastSentenceFraction(turnId);
+      const heardIndices = player.stopAll(turnId);
+      playbackReportedTurnId = turnId;
+      setVadPill("Interrupted! Listening...", "barge");
+      stateDisplay.textContent = "Customer Speaking (Barge-In)";
+      duplexWs.send(JSON.stringify({
+        type: "barge_in",
+        turn_id: turnId,
+        played_indices: heardIndices,
+        last_fraction: lastFraction,
+        reason: "browser_vad",
+        preserve_unspoken_prefix: heardIndices.length === 0,
+      }));
+    }
+
+    function learnCallerLevel() {
+      if (utteranceDb.length < 15) return; // too short to judge
+      const level = [...utteranceDb].sort((a, b) => a - b)[Math.floor(utteranceDb.length / 2)];
+      callerDb = callerDb === null ? level : Math.max(level, callerDb - 2);
+    }
+
     function onWorkletFrame({ pcmBuffer, rmsDb, zcr }) {
       if (!duplexActive || !duplexWs || duplexWs.readyState !== WebSocket.OPEN) return;
 
@@ -940,7 +1099,7 @@
       const pct = Math.max(0, Math.min(100, ((rmsDb + 60) / 48) * 100));
       vadMeterFill.style.width = `${pct.toFixed(1)}%`;
 
-      const aiPlaying = player.isPlaying();
+      const aiPlaying = player.isPlaying() && !player.paused;
       const speechBandOk = zcr >= 0.008 && zcr <= 0.42;
 
       // Adapt ambient noise floor only during quiet non-playback periods
@@ -952,9 +1111,13 @@
 
       // Stricter threshold while AI audio is playing to reject speaker echo / light taps
       const thresholdDb = aiPlaying
-        ? Math.max(-34, noiseFloorDb + 13)
+        ? Math.max(-34, noiseFloorDb + 13, callerDb === null ? -34 : Math.min(callerDb - 8, -14), falseAlarmDb ?? -34)
         : Math.max(-44, noiseFloorDb + 8);
-      const onsetFramesNeeded = aiPlaying ? 6 : 3; // 120 ms during playback, 60 ms when quiet
+      const nowPerf = performance.now();
+      const greetingOn = aiPlaying && activeGreeting !== null;
+      const greetingGrace = greetingOn && nowPerf - activeGreeting.startPerf < GREETING_GRACE_MS;
+      // 120 ms during playback, 60 ms when quiet; 300 ms to talk over the greeting.
+      const onsetFramesNeeded = greetingOn ? GREETING_ONSET_FRAMES : aiPlaying ? 6 : 3;
       const isSpeechFrame = rmsDb >= thresholdDb && speechBandOk;
 
       if (isSpeechFrame) {
@@ -963,36 +1126,28 @@
         }
         speechStreak += 1;
         silenceStreak = 0;
+        if (!aiPlaying || suspectTurnId !== null) {
+          if (!vadSpeaking && speechStreak === 1) utteranceDb = [];
+          utteranceDb.push(rmsDb);
+        }
 
-        if (!vadSpeaking && speechStreak >= onsetFramesNeeded) {
+        // During the greeting's grace period sound is not acted on (speechStreak keeps counting, so
+        // a customer who really talks over it stops the greeting as soon as the grace period ends).
+        if (!vadSpeaking && speechStreak >= onsetFramesNeeded && !greetingGrace) {
           vadSpeaking = true;
-          if (aiPlaying) {
-            // BARGE-IN: stop current audio immediately and fence off stale turn chunks!
-            const confirmPerf = performance.now();
-            const interruptedId = currentDuplexTurnId;
-            const heardIndices = player.stopAll(interruptedId);
-            const stoppedPerf = performance.now();
-            const confirmToStopMs = (stoppedPerf - confirmPerf).toFixed(1);
-            const onsetToStopMs = (stoppedPerf - (speechOnsetPerf || confirmPerf)).toFixed(1);
-
-            bargeInMetric.textContent = `${onsetToStopMs} ms (mute exec: ${confirmToStopMs} ms)`;
-            setVadPill("Interrupted! Listening...", "barge");
-            stateDisplay.textContent = "Customer Speaking (Barge-In)";
-
-            duplexWs.send(
-              JSON.stringify({
-                type: "barge_in",
-                turn_id: interruptedId,
-                played_indices: heardIndices,
-                reason: "browser_vad",
-                preserve_unspoken_prefix: heardIndices.length === 0,
-              })
-            );
-            // Flush 300 ms pre-roll so the first syllable of the interruption reaches Sarvam intact.
-            for (const oldBuf of preRollFrames) {
-              duplexWs.send(oldBuf);
+          if (aiPlaying && (currentDuplexTurnId === null || answerStartedTurnId !== currentDuplexTurnId)) {
+            // Only the filler phrase or greeting is playing: silence it, but keep the turn alive.
+            // The server decides from the recognised words whether this was a real interruption.
+            player.stopAll();
+            if (greetingOn) {
+              // Customer talked over the greeting: keep the start of what they said.
+              for (const oldBuf of preRollFrames) duplexWs.send(oldBuf);
             }
             preRollFrames = [];
+            setVadPill("Customer Speaking", "speaking");
+            stateDisplay.textContent = "Listening to you...";
+          } else if (aiPlaying) {
+            if (suspectTurnId === null) raiseSuspect();
           } else {
             setVadPill("Customer Speaking", "speaking");
             stateDisplay.textContent = "Listening to you...";
@@ -1005,6 +1160,7 @@
           if (silenceStreak >= 22) { // ~440 ms of silence marks browser EOU
             vadSpeaking = false;
             silenceStreak = 0;
+            flushHeldAudio();
             lastEouPerf = performance.now();
             setVadPill("Processing...", "agent");
             duplexWs.send(JSON.stringify({ type: "speech_end" }));
@@ -1016,14 +1172,68 @@
         }
       }
 
-      if (aiPlaying && !vadSpeaking) {
-        // Buffer in 300 ms pre-roll instead of streaming speaker echo to Sarvam
+      if (suspectTurnId !== null) {
+        const nowMs = performance.now();
+        const quietSince = Math.max(lastEouPerf || 0, sttEndPerf, suspectSincePerf);
+        if (!player.isPlaying()) {
+          // The answer has ended meanwhile: what is being said now is the customer's next turn.
+          duplexWs.send(JSON.stringify({ type: "playback_done", turn_id: suspectTurnId }));
+          suspectTurnId = null;
+          player.soften(false);
+        } else if (
+          (!vadSpeaking && !sttSpeaking && nowMs - quietSince > SUSPECT_NO_WORDS_MS) ||
+          nowMs - suspectSincePerf > SUSPECT_MAX_MS
+        ) {
+          carryOnSpeaking(true);
+        } else if (sttSpeaking && nowMs - suspectSincePerf > SOFTEN_AFTER_MS) {
+          player.soften(true);
+        }
+      }
+
+      if (greetingOn && !vadSpeaking) {
+        // During the greeting only: buffer in 300 ms pre-roll instead of streaming speaker echo to Sarvam.
+        // During an answer everything is sent, so that a quiet voice can interrupt too.
         preRollFrames.push(pcmBuffer);
         if (preRollFrames.length > PRE_ROLL_MAX_FRAMES) {
           preRollFrames.shift();
         }
       } else {
         duplexWs.send(pcmBuffer);
+      }
+    }
+
+    function playDuplexAudio(event) {
+      if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id)) return;
+      const st = getOrCreateDuplexTurnCard(event.turn_id);
+      const pcm = base64ToBytes(event.pcm_b64);
+      st.sampleRate = event.sample_rate || st.sampleRate;
+      st.pcmChunks.push(pcm);
+      const scheduled = player.playPcm16(pcm, st.sampleRate, {
+        turnId: event.turn_id,
+        sentenceIndex: event.index,
+      });
+      if (scheduled) {
+        answerStartedTurnId = event.turn_id;
+      }
+      if (scheduled && !st.firstSpokenRecorded) {
+        st.firstSpokenRecorded = true;
+        const eouToPlayMs = Math.max(0, Math.round(scheduled.startPerf - st.eouRefPerf));
+        eouAnswerMetric.textContent = `${eouToPlayMs} ms (server chunk: ${event.ms} ms)`;
+        st.card.browserMeta.textContent = `Live Browser: EOU -> 1st spoken answer ${eouToPlayMs} ms`;
+        stateDisplay.textContent = "Agent Speaking";
+        setVadPill("Agent Speaking (Speak to interrupt)", "agent");
+      }
+    }
+
+    function flushHeldAudio() {
+      if (heldAudioTimer !== null) {
+        clearTimeout(heldAudioTimer);
+        heldAudioTimer = null;
+      }
+      const held = heldAudioEvents;
+      heldAudioEvents = [];
+      for (const ev of held) {
+        playDuplexAudio(ev);
       }
     }
 
@@ -1038,6 +1248,10 @@
           livePartialBox.innerHTML = "<strong>Listening...</strong> Ask about any vehicle, variant, price, or test drive.";
           break;
         }
+        case "greeting": {
+          playGreeting(event, duplexWs);
+          break;
+        }
         case "stt_partial": {
           if (event.text) {
             livePartialBox.innerHTML = `Hearing: <strong>${escapeHtml(event.text)}</strong>`;
@@ -1045,13 +1259,42 @@
           break;
         }
         case "stt_final": {
+          sttSpeaking = false;
+          sttEndPerf = performance.now();
           if (event.text) {
             lastEouPerf = lastEouPerf || performance.now();
             livePartialBox.innerHTML = `Recognized: <strong>${escapeHtml(event.text)}</strong> <span class="meta">(STT final +${event.eou_stt_ms ?? 0}ms)</span>`;
           }
           break;
         }
+        case "stt_vad": {
+          sttSpeaking = event.state === "speech_start";
+          if (!sttSpeaking) {
+            sttEndPerf = performance.now();
+            if (!vadSpeaking) lastEouPerf = sttEndPerf;
+          } else if (
+            suspectTurnId === null && player.isPlaying() && activeGreeting === null &&
+            answerStartedTurnId !== null && answerStartedTurnId === currentDuplexTurnId
+          ) {
+            raiseSuspect();
+          }
+          break;
+        }
+        case "barge_in_confirmed": {
+          bargeInMetric.textContent = `${Math.round(performance.now() - suspectSincePerf)} ms`;
+          confirmInterruption(event.turn_id);
+          break;
+        }
+        case "playback_resume": {
+          if (event.turn_id === suspectTurnId) carryOnSpeaking(false);
+          break;
+        }
         case "turn_started": {
+          learnCallerLevel();
+          falseAlarmDb = null;
+          if (answerStartedTurnId !== null && answerStartedTurnId !== event.turn_id && player.isPlaying()) {
+            player.stopAll(answerStartedTurnId); // the customer has moved on
+          }
           currentDuplexTurnId = event.turn_id;
           const st = getOrCreateDuplexTurnCard(event.turn_id, event.user_text);
           st.eouRefPerf = lastEouPerf || performance.now();
@@ -1063,6 +1306,14 @@
           if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id)) break;
           if (ackAudio && !vadSpeaking) {
             player.playPcm16(ackAudio.pcm, ackAudio.sampleRate, { turnId: event.turn_id, sentenceIndex: null });
+          }
+          break;
+        }
+        case "notice": {
+          // "One moment, please.": like the filler, it is not part of the answer.
+          if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id)) break;
+          if (!vadSpeaking) {
+            player.playPcm16(base64ToBytes(event.pcm_b64), event.sample_rate, { turnId: event.turn_id, sentenceIndex: null });
           }
           break;
         }
@@ -1088,29 +1339,38 @@
           break;
         }
         case "audio": {
-          if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id) || vadSpeaking) {
+          if (event.turn_id !== currentDuplexTurnId || player.invalidatedTurns.has(event.turn_id)) {
             break;
           }
-          const st = getOrCreateDuplexTurnCard(event.turn_id);
-          const pcm = base64ToBytes(event.pcm_b64);
-          st.sampleRate = event.sample_rate || st.sampleRate;
-          st.pcmChunks.push(pcm);
-          const scheduled = player.playPcm16(pcm, st.sampleRate, {
-            turnId: event.turn_id,
-            sentenceIndex: event.index,
-          });
-          if (scheduled && !st.firstSpokenRecorded) {
-            st.firstSpokenRecorded = true;
-            const eouToPlayMs = Math.max(0, Math.round(scheduled.startPerf - st.eouRefPerf));
-            eouAnswerMetric.textContent = `${eouToPlayMs} ms (server chunk: ${event.ms} ms)`;
-            st.card.browserMeta.textContent = `Live Browser: EOU -> 1st spoken answer ${eouToPlayMs} ms`;
-            stateDisplay.textContent = "Agent Speaking";
-            setVadPill("Agent Speaking (Speak to interrupt)", "agent");
+          if ((vadSpeaking && suspectTurnId === null) || heldAudioEvents.length > 0) {
+            // Do not start talking over the customer, but never drop the answer: hold it until they stop.
+            // (An answer already playing carries on through a sound, see suspectTurnId.)
+            heldAudioEvents.push(event);
+            if (heldAudioTimer === null) {
+              heldAudioTimer = setTimeout(flushHeldAudio, HELD_AUDIO_MAX_WAIT_MS);
+            }
+            break;
           }
+          playDuplexAudio(event);
           break;
         }
         case "turn_cancelled": {
+          if (playbackReportedTurnId !== event.turn_id) {
+            // The server cancelled it: tell it what was really played (held audio never was).
+            playbackReportedTurnId = event.turn_id;
+            duplexWs.send(JSON.stringify({
+              type: "playback_report",
+              turn_id: event.turn_id,
+              played_indices: player.heardSentenceIndices(event.turn_id),
+              last_fraction: player.lastSentenceFraction(event.turn_id),
+            }));
+          }
+          if (suspectTurnId === event.turn_id) {
+            suspectTurnId = null;
+            player.stopAll(event.turn_id);
+          }
           player.invalidateTurn(event.turn_id);
+          heldAudioEvents = heldAudioEvents.filter((ev) => ev.turn_id !== event.turn_id);
           const st = duplexTurnCards.get(event.turn_id);
           if (st) {
             st.cancelled = true;
@@ -1157,6 +1417,20 @@
       }
     }
 
+    function openVoiceSocket(params) {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      return new WebSocket(`${proto}//${window.location.host}/api/v1/voice/ws?${new URLSearchParams(params)}`);
+    }
+
+    // Microphone unavailable: still let the server greet, over the speakers.
+    function greetWithoutMicrophone() {
+      const ws = openVoiceSocket({ session_id: activeSessionId, listen: "false" });
+      ws.onmessage = (msg) => {
+        const event = JSON.parse(msg.data);
+        if (event.type === "greeting") playGreeting(event, ws);
+      };
+    }
+
     async function startLiveConversation() {
       clearError();
       if (duplexActive) return;
@@ -1190,24 +1464,24 @@
         duplexWorkletNode.connect(silentGain);
         silentGain.connect(duplexCaptureCtx.destination);
 
-        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const params = new URLSearchParams({
+        const params = {
           language_code: languageSelect.value === "unknown" ? "auto" : languageSelect.value,
           input_sample_rate: "16000",
-        });
-        if (activeSessionId) {
-          params.set("session_id", activeSessionId);
-        }
+        };
+        if (activeSessionId) params.session_id = activeSessionId;
 
-        duplexWs = new WebSocket(`${proto}//${window.location.host}/api/v1/voice/ws?${params.toString()}`);
+        resetTurnState();
+        const ws = openVoiceSocket(params);
+        duplexWs = ws;
         duplexWs.onmessage = (msg) => {
+          if (ws !== duplexWs) return; // late message of a previous call
           try {
             handleDuplexServerEvent(JSON.parse(msg.data));
           } catch (_err) { /* ignore malformed frame */ }
         };
         duplexWs.onerror = () => showError("Live WebSocket connection encountered an error.");
         duplexWs.onclose = () => {
-          if (duplexActive) stopLiveConversation();
+          if (duplexActive && ws === duplexWs) stopLiveConversation();
         };
 
         duplexActive = true;
@@ -1250,12 +1524,28 @@
       livePartialBox.innerHTML = "Live conversation paused. Click <strong>Start Live Conversation</strong> to resume.";
     }
 
-    startLiveBtn.addEventListener("click", startLiveConversation);
+    // Connecting takes a moment (microphone, WebSocket). A second click meanwhile must not open a
+    // second connection: both would feed the microphone into the same call and garble recognition.
+    let connecting = false;
+    const whenNotConnecting = (start) => async () => {
+      if (connecting) return;
+      connecting = true;
+      try {
+        await start();
+      } finally {
+        connecting = false;
+      }
+    };
+
+    startLiveBtn.addEventListener("click", whenNotConnecting(startLiveConversation));
     stopLiveBtn.addEventListener("click", stopLiveConversation);
-    newSessionBtn.addEventListener("click", async () => {
+    newSessionBtn.addEventListener("click", whenNotConnecting(async () => {
       if (duplexActive) await stopLiveConversation();
-      await startNewSession();
-    });
+      if (!(await startNewSession())) return;
+      // Connect the voice session straight away; the server greets when it is ready.
+      await startLiveConversation();
+      if (!duplexActive) greetWithoutMicrophone();
+    }));
     endSessionBtn.addEventListener("click", async () => {
       if (duplexActive) await stopLiveConversation();
       await endCurrentSession();
@@ -1272,7 +1562,6 @@
 
     loadHealth();
     loadAckAudio();
-    loadGreetingAudio();
   </script>
 </body>
 </html>

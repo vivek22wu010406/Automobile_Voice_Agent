@@ -1,155 +1,101 @@
-# Automobile Dealership AI Voice Agent — MVP
+# Bharath Hyundai Motors: AI Voice Agent (MVP)
 
-A modular, voice-first AI customer-care agent for automobile dealerships built with **Python**, **FastAPI**, **Anthropic Claude**, **Sarvam AI (STT)**, and **Cartesia AI (TTS)**.
+A voice agent for a car dealership. Customers talk to it in **English, Telugu or Hindi**, and can switch language at any time. It answers questions about cars and prices, takes the customer's name, area and mobile number, and records test-drive requests for the sales team.
 
----
+**Status:** MVP for demonstrations and supervised trials. See [Current limits](#current-limits) before using it with real customers.
 
-## Architecture & Strict Service Separation
-
-```text
-Customer Microphone / Upload (frontend/index.html)
-   │  16-bit PCM WAV (or compressed audio upload)
-   ▼
-AudioPreprocessor  [backend/services/audio_preprocessor.py]  (Provider-independent)
-   ├─ Empty / size / magic-byte format validation
-   ├─ Stereo-to-mono downmixing & resampling to 16 kHz (8 kHz telephony preserved)
-   └─ RMS dBFS volume check & 20 ms frame silence detection
-   │
-   ▼
-SarvamSTTClient    [backend/integrations/sarvam_client.py]   (Sarvam AI — STT ONLY)
-   └─ Transcribes English (en-IN), Telugu (te-IN), or auto-detected speech
-   │
-   ▼
-AgentOrchestrator  [backend/agent/orchestrator.py]
-   ├─ SessionManager [backend/services/session_manager.py]   (Per-session history & locks)
-   ├─ ClaudeClient   [backend/integrations/claude_client.py] (Anthropic Claude — LLM ONLY)
-   └─ DealershipToolRunner [backend/agent/tools.py]          (7 Pydantic-validated tools)
-        └─ DealershipRepository [backend/database/repository.py] -> mock_data.py
-   │
-   ▼
-CartesiaTTSClient  [backend/integrations/cartesia_client.py] (Cartesia AI — TTS ONLY)
-   └─ Converts Claude's spoken-style reply into playable WAV audio
-```
-
-Each AI provider is isolated in its own integration module:
-- **Sarvam AI**: Speech-to-Text only (`saaras:v4`).
-- **Anthropic Claude**: Conversation reasoning, memory, and tool selection only (`claude-sonnet-4-6`).
-- **Cartesia AI**: Text-to-Speech only (`sonic-3.6`, 8 kHz `pcm_s16le` WAV via `https://api.cartesia.ai/tts/bytes`).
-- **AudioPreprocessor**: Zero-dependency Python stdlib audio normalizer independent of any speech provider.
-
----
-
-## Folder Structure
+## How it works
 
 ```text
-Automobile_Voice_Agent/
-├── backend/
-│   ├── main.py                      # FastAPI composition root, router registration, /health, UI route
-│   ├── config/
-│   │   ├── settings.py              # Pydantic Settings loading .env (SecretStr keys)
-│   │   └── logging_utils.py         # PII/secret redaction helpers for safe logs
-│   ├── schemas/
-│   │   ├── agent.py                 # Session, message, history, and health schemas
-│   │   └── voice.py                 # Transcribe, speak, and voice-chat schemas
-│   ├── database/
-│   │   ├── models.py                # VehicleModel, VehicleVariant, ShowroomInfo, TestDriveSlot, TestDriveBooking
-│   │   ├── mock_data.py             # Temporary in-memory dealership catalog (non-persistent)
-│   │   └── repository.py            # BaseDealershipRepository + InMemoryDealershipRepository
-│   ├── integrations/
-│   │   ├── claude_client.py         # Anthropic Claude async wrapper
-│   │   ├── sarvam_client.py         # Sarvam AI STT async wrapper
-│   │   └── cartesia_client.py       # Cartesia AI TTS async wrapper
-│   ├── agent/
-│   │   ├── prompts.py               # Voice-friendly dealership executive system prompt
-│   │   ├── tools.py                 # 7 Pydantic-validated dealership tools + DealershipToolRunner
-│   │   └── orchestrator.py          # Multi-turn & multi-tool AgentOrchestrator loop
-│   ├── services/
-│   │   ├── session_manager.py       # BaseSessionManager + InMemorySessionManager
-│   │   ├── audio_preprocessor.py    # Provider-agnostic audio validation & normalization
-│   │   └── voice_pipeline.py        # End-to-end Preprocess -> STT -> Agent -> TTS coordinator
-│   ├── api/routes/
-│   │   ├── agent_routes.py          # /api/v1/agent/* endpoints
-│   │   └── voice_routes.py          # /api/v1/voice/* endpoints
-│   └── tests/
-│       ├── test_agent.py
-│       ├── test_tools.py
-│       ├── test_api_agent.py
-│       ├── test_audio_preprocessor.py
-│       ├── test_sarvam.py
-│       ├── test_cartesia.py
-│       └── test_voice_pipeline.py
-├── frontend/
-│   └── index.html                   # Minimal vanilla HTML/JS microphone recorder & speaker player
-├── requirements.txt
-├── pytest.ini
-├── .gitignore
-└── .env                             # Local API keys (ignored by Git)
+Customer's microphone (web page)
+        |  live audio over a WebSocket
+        v
+FastAPI backend --> Sarvam     speech to text
+        |       --> Claude     understands and answers, using the dealership's own data
+        |       --> Cartesia   text to speech
+        v
+Customer hears the reply, and can interrupt at any time
 ```
 
----
+- **Claude** understands the customer and writes most replies.
+- **The backend** does what must be exact or fast: counting and checking the mobile number, confirming it, confirming a simple test-drive request, choosing the reply language, and blocking prices that are not in our data.
 
-## Dealership Agent Tools
+Details and diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-1. `search_vehicles` — filter by brand, model, category, fuel type, transmission (`Automatic` matches `Automatic`, `IVT`, `DCT`, `AMT`, `e-CVT`), or max ex-showroom budget.
-2. `get_vehicle_details` — full variant lineup, specs, mileage, colors, and features.
-3. `get_vehicle_price` — official ex-showroom and on-road prices in INR.
-4. `check_vehicle_availability` — live stock counts, stock status, and waiting weeks.
-5. `get_test_drive_slots` — eligible models and open test-drive dates/times.
-6. `book_test_drive` — validates customer name, phone (`>= 7` digits), model, and open slot before confirming a booking.
-7. `get_showroom_information` — dealership address, working hours, test-drive hours, contact info, and departments.
+## Main features
 
-> **Note on Persistence:** `backend/database/mock_data.py` (`InMemoryDealershipRepository`) and `InMemorySessionManager` store data in Python memory only. They are temporary for the MVP and reset when the application restarts.
+| Feature | How it behaves |
+|---|---|
+| Languages | Decided for every message, also when speech recognition writes Telugu or Hindi in English letters |
+| Mobile number | Checked by code (10 digits, starts with 6 to 9), read back, saved as confirmed only after "yes" |
+| Test drive | Saved with the real date ("tomorrow" becomes "22 December 2026"); the sales team calls back to confirm. Changing the time, day or car changes the same request |
+| Interruptions | The agent stops when it hears real words, and carries on after a cough or other sound |
+| Prices | Come from the vehicle data; a price that is not there is not spoken |
 
----
+## Run it
 
-## Setup & Running Locally
-
-1. **Install dependencies** (Python 3.11+):
-   ```powershell
-   pip install -r requirements.txt
-   ```
-2. **Configure API keys** in `.env` (never commit `.env` or expose keys in frontend/logs):
-   ```env
-   ANTHROPIC_API_KEY=your_anthropic_api_key
-   SARVAM_API_KEY=your_sarvam_api_key
-   CARTESIA_API_KEY=your_cartesia_api_key
-   ```
-3. **Start the FastAPI server**:
-   ```powershell
-   python -m uvicorn backend.main:app --reload --port 8000
-   ```
-4. **Open in your browser**:
-   - **Microphone Voice UI:** http://127.0.0.1:8000/
-   - **Swagger API Docs:** http://127.0.0.1:8000/docs
-   - **Health Check:** http://127.0.0.1:8000/health
-
----
-
-## API Endpoints
-
-| Method | Path | Description |
-| :--- | :--- | :--- |
-| `GET` | `/health` | Readiness & boolean key configuration check |
-| `POST` | `/api/v1/agent/sessions` | Start a new conversation session |
-| `POST` | `/api/v1/agent/sessions/{session_id}/messages` | Send a text message to an existing session |
-| `GET` | `/api/v1/agent/sessions/{session_id}` | Retrieve session metadata & full conversation history |
-| `POST` | `/api/v1/agent/sessions/{session_id}/end` | End a session while preserving history |
-| `POST` | `/api/v1/voice/transcribe` | Preprocess audio + transcribe with Sarvam STT |
-| `POST` | `/api/v1/voice/speak` | Synthesize text into WAV audio with Cartesia TTS |
-| `POST` | `/api/v1/voice/chat` | Full voice turn: Preprocess -> Sarvam -> Claude + Tools -> Cartesia |
-
----
-
-## Running Tests
+Needs Python 3.11 or 3.12 and API keys for Anthropic, Sarvam and Cartesia.
 
 ```powershell
-python -m pytest -v
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
----
+Fill in the keys and the voice ID in `.env` (never commit this file), then start the server:
 
-## Future Roadmap (Not Yet Implemented)
-- PostgreSQL persistence via a `BaseDealershipRepository` implementation
-- Redis-backed `BaseSessionManager` for distributed / concurrent multi-user sessions
-- Telephony integration (Twilio incoming & outgoing calls)
-- Multi-dealership support and authentication/authorization
+```powershell
+python -m uvicorn backend.main:app --port 8000
+```
+
+Open http://localhost:8000 and click **Start Live Conversation**. API documentation is at http://localhost:8000/docs.
+
+## Test it
+
+```powershell
+python -m pytest
+```
+
+550 tests. Sarvam, Claude and Cartesia are replaced by stand-ins, so no keys are needed and nothing is charged.
+
+`scripts/voice_benchmark.py` measures speed with the real services (this uses paid API calls).
+
+## Saved customers
+
+```powershell
+python scripts/show_customers.py
+```
+
+Shows names, **full** phone numbers, test-drive requests and conversations from `data/customers.db`. This file holds personal data and is excluded from Git.
+
+## Folders
+
+| Folder | Contents |
+|---|---|
+| `backend/agent/` | The agent: Claude's instructions, tools, number and booking replies, language, price check |
+| `backend/services/` | Live call, interruptions, greeting, recorded phrases, sessions |
+| `backend/integrations/` | Sarvam, Claude and Cartesia clients |
+| `backend/database/` | Vehicle catalog and customer store |
+| `backend/api/` | Web routes |
+| `backend/tests/` | Tests |
+| `frontend/` | The web page |
+| `data/` | Vehicle data ([about the data](data/README.md)) |
+| `docs/` | Architecture |
+| `scripts/` | Show saved customers, measure speed, rebuild the vehicle data |
+
+## Current limits
+
+- **No login or usage limits.** Run it only on a trusted computer until access control is added.
+- **Customer details are stored unencrypted** in one SQLite file, and the server log contains what customers say.
+- **Vehicle prices are test data** (New Delhi, from a public website), not the dealership's quotes.
+- **A server restart ends calls in progress.** Saved details are kept.
+- **No phone line yet.** Calls work through the web page.
+- Not tested with many calls at the same time.
+
+## Next steps
+
+1. Access control and usage limits
+2. Split the longest files (`orchestrator.py`, `realtime_session.py`, `tools.py`, `index.html`)
+3. Run the tests automatically on GitHub
+4. Phone line

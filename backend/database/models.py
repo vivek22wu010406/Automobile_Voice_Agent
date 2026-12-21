@@ -11,17 +11,21 @@ class VehicleVariant(BaseModel):
 
     variant_name: str
     fuel_type: Literal["Petrol", "Diesel", "Hybrid", "Electric", "CNG"]
-    transmission: Literal["Manual", "Automatic", "IVT", "DCT", "AMT", "e-CVT"]
+    transmission: Literal["Manual", "Automatic", "IVT", "CVT", "DCT", "AMT", "e-CVT"]
     engine_cc: int | None = None
     mileage_kmpl: float | None = None
-    seating_capacity: int = 5
-    ex_showroom_price_inr: int
+    power_bhp: float | None = None
+    battery_kwh: float | None = None
+    range_km: int | None = None
+    seating_capacity: int | None = 5
+    # None / "unknown" mean "not on record": tools must omit them instead of guessing.
+    ex_showroom_price_inr: int | None = None
     on_road_price_inr: int
-    availability_status: Literal["in_stock", "limited_stock", "backorder"]
-    stock_count: int = Field(ge=0)
-    estimated_wait_weeks: int = Field(ge=0)
-    colors_available: list[str]
-    key_features: list[str]
+    availability_status: Literal["in_stock", "limited_stock", "backorder", "unknown"] = "unknown"
+    stock_count: int = Field(default=0, ge=0)
+    estimated_wait_weeks: int = Field(default=0, ge=0)
+    colors_available: list[str] = Field(default_factory=list)
+    key_features: list[str] = Field(default_factory=list)
 
 
 class VehicleModel(BaseModel):
@@ -70,4 +74,32 @@ class TestDriveBooking(BaseModel):
     preferred_date: str
     preferred_time: str
     status: Literal["confirmed", "cancelled"] = "confirmed"
+    created_at: datetime
+
+
+class CustomerRecord(BaseModel):
+    """Caller details collected by the agent during one call (one record per session)."""
+
+    session_id: str
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    phone_confirmed: bool = False
+    customer_location: str | None = None
+    interested_model: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TestDriveRequest(BaseModel):
+    """Test-drive preference recorded for a call executive to confirm (not a booking)."""
+
+    request_id: str
+    session_id: str
+    customer_name: str
+    customer_phone: str
+    model_name: str
+    variant_name: str | None = None
+    preferred_date: str
+    preferred_time: str
+    status: Literal["pending_callback", "confirmed", "cancelled"] = "pending_callback"
     created_at: datetime

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 import uuid
 
+from backend.config.settings import DEFAULT_DEALERSHIP_NAME
 from backend.database.mock_data import (
     build_default_showroom,
     build_default_test_drive_slots,
@@ -22,11 +23,14 @@ from backend.database.models import (
     VehicleModel,
 )
 
-_AUTOMATIC_TRANSMISSIONS = {"automatic", "ivt", "dct", "amt", "e-cvt"}
+_AUTOMATIC_TRANSMISSIONS = {"automatic", "ivt", "cvt", "dct", "amt", "e-cvt"}
 
 
 class BaseDealershipRepository(ABC):
     """Abstract repository interface for dealership inventory, showroom, and bookings."""
+
+    # Caveat about the data that tools must pass to the model with every vehicle answer (or None).
+    data_note: str | None = None
 
     @abstractmethod
     def search_vehicles(
@@ -104,12 +108,14 @@ class InMemoryDealershipRepository(BaseDealershipRepository):
 
     def __init__(
         self,
-        dealership_name: str = "Apex Horizon Motors",
+        dealership_name: str = DEFAULT_DEALERSHIP_NAME,
         city: str = "Bengaluru",
         vehicles: list[VehicleModel] | None = None,
         slots: list[TestDriveSlot] | None = None,
         showroom: ShowroomInfo | None = None,
+        data_note: str | None = None,
     ) -> None:
+        self.data_note = data_note
         self._showroom = showroom or build_default_showroom(dealership_name=dealership_name, city=city)
         self._vehicles = vehicles if vehicles is not None else build_default_vehicles()
         self._slots = slots if slots is not None else build_default_test_drive_slots()
@@ -319,7 +325,8 @@ class InMemoryDealershipRepository(BaseDealershipRepository):
                             continue
                     elif trans_q != var_trans:
                         continue
-                if max_price_inr is not None and variant.ex_showroom_price_inr > max_price_inr:
+                price = variant.ex_showroom_price_inr or variant.on_road_price_inr
+                if max_price_inr is not None and price > max_price_inr:
                     continue
                 matched_variants.append(variant.model_copy(deep=True))
 

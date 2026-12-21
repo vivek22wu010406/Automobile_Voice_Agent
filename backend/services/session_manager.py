@@ -13,7 +13,7 @@ import logging
 from typing import Any, Literal
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 logger = logging.getLogger(__name__)
 
@@ -22,16 +22,29 @@ class SessionError(Exception):
     """Base exception for session lifecycle failures."""
 
 
-class SessionNotFoundError(SessionError):
-    """Raised when an operation references an unknown session ID."""
-
-
 class SessionEndedError(SessionError):
     """Raised when a message is sent to a session that has already ended."""
 
 
 class SessionExistsError(SessionError):
     """Raised when explicitly creating a session with an ID that already exists."""
+
+
+class GreetingState(BaseModel):
+    """Whether this session's welcome greeting was given, and how much of it the customer got."""
+
+    status: Literal["pending", "playing", "completed", "interrupted", "shown"] = "pending"
+    duration_ms: int = 0
+    played_ms: int | None = None  # None after "playing": the connection dropped without a report
+    heard_text: str = ""  # Approximate words heard before an interruption
+
+    @property
+    def heard(self) -> Literal["yes", "partly", "no"]:
+        if self.status in ("playing", "completed", "shown"):
+            return "yes"
+        if self.status == "interrupted" and (self.played_ms is None or self.heard_text):
+            return "partly"
+        return "no"
 
 
 class ConversationSession(BaseModel):
@@ -45,6 +58,10 @@ class ConversationSession(BaseModel):
     turn_count: int = 0
     status: Literal["active", "ended"] = "active"
     metadata: dict[str, Any] = Field(default_factory=dict)
+    greeting: GreetingState = Field(default_factory=GreetingState)
+    # True between begin_turn() and end_turn(): history is not trimmed then, so a turn's rollback
+    # point (a message index) stays valid until the turn is committed or rolled back.
+    _turn_open: bool = PrivateAttr(default=False)
 
 
 class BaseSessionManager(ABC):
@@ -89,6 +106,13 @@ class BaseSessionManager(ABC):
     @abstractmethod
     def rollback_to(self, session: ConversationSession, length: int) -> None:
         """Restore session messages to an earlier snapshot length after a failed turn."""
+
+    def begin_turn(self, session: ConversationSession) -> int:
+        """Start a customer turn; returns the rollback point (current history length)."""
+        return len(session.messages)
+
+    def end_turn(self, session: ConversationSession) -> None:
+        """Finish a turn after it was committed or rolled back."""
 
 
 class InMemorySessionManager(BaseSessionManager):
@@ -186,6 +210,15 @@ class InMemorySessionManager(BaseSessionManager):
     ) -> None:
         session.messages.append({"role": role, "content": content})
         session.updated_at = datetime.now(timezone.utc)
+        if not session._turn_open:  # noqa: SLF001 - inside a turn, trimming waits for end_turn()
+            self._trim_if_needed(session)
+
+    def begin_turn(self, session: ConversationSession) -> int:
+        session._turn_open = True  # noqa: SLF001
+        return len(session.messages)
+
+    def end_turn(self, session: ConversationSession) -> None:
+        session._turn_open = False  # noqa: SLF001
         self._trim_if_needed(session)
 
     def rollback_to(self, session: ConversationSession, length: int) -> None:

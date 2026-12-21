@@ -51,12 +51,11 @@ async def start_session(
     except SessionExistsError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    dealership_name = request.app.state.settings.dealership_name
     return StartSessionResponse(
         session_id=session.session_id,
         status=session.status,
         created_at=session.created_at,
-        greeting=f"Hello! Welcome to {dealership_name}. How may I assist you today?",
+        greeting=request.app.state.greeting.text,
     )
 
 
@@ -66,6 +65,7 @@ async def start_session(
     status_code=status.HTTP_200_OK,
 )
 async def send_message_to_session(
+    request: Request,
     session_id: str,
     payload: SendMessageRequest,
     orchestrator: AgentOrchestrator = Depends(get_orchestrator),
@@ -78,6 +78,7 @@ async def send_message_to_session(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Session '{session_id}' was not found.",
         )
+    request.app.state.greeting.mark_shown(session)
 
     try:
         result = await orchestrator.process_message(

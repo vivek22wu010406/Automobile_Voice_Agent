@@ -7,11 +7,12 @@ restarts. In a later phase, a PostgreSQL-backed implementation of
 requiring rewrites to the agent tools.
 """
 
+from backend.config.settings import DEFAULT_DEALERSHIP_NAME
 from backend.database.models import ShowroomInfo, TestDriveSlot, VehicleModel, VehicleVariant
 
 
 def build_default_showroom(
-    dealership_name: str = "Apex Horizon Motors",
+    dealership_name: str = DEFAULT_DEALERSHIP_NAME,
     city: str = "Bengaluru",
 ) -> ShowroomInfo:
     """Return the default dealership showroom information."""

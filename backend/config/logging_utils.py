@@ -8,6 +8,13 @@ _PHONE_PATTERN = re.compile(
 )
 _EMAIL_PATTERN = re.compile(r"([A-Za-z0-9._%+\-]+)(@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 _SECRET_PATTERN = re.compile(r"(sk-ant-[A-Za-z0-9\-_]+|Bearer\s+[A-Za-z0-9\-_.]+)")
+# A number said digit by digit: "9 8 4 8 0, 1 2 3 4 5" or in words, in English, Telugu or Hindi.
+_SPACED_DIGITS = re.compile(r"(?<![\d.])\d(?:[\s,]+\d){5,}(?![\d.])")
+_DIGIT_WORD = (
+    r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple|సున్నా|ఒకటి|రెండు|మూడు|నాలుగు|ఐదు|అయిదు|ఆరు|ఏడు|"
+    r"ఎనిమిది|తొమ్మిది|शून्य|जीरो|ज़ीरो|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ)"
+)
+_NUMBER_IN_WORDS = re.compile(rf"(?<!\w){_DIGIT_WORD}(?:[\s,.]+{_DIGIT_WORD}){{5,}}(?!\w)", re.IGNORECASE)
 _ISO_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 _SENSITIVE_KEYS = {
@@ -16,11 +23,13 @@ _SENSITIVE_KEYS = {
     "sarvam_api_key",
     "cartesia_api_key",
     "customer_phone",
+    "customer_phone_spoken",
     "phone",
     "email",
     "token",
     "authorization",
 }
+_NAME_KEYS = {"customer_name"}
 _SAFE_ID_KEYS = {
     "session_id",
     "booking_id",
@@ -46,6 +55,8 @@ def mask_sensitive_text(text: str, max_length: int = 240) -> str:
             return f"***{digits[-4:]}"
         return raw
 
+    masked = _SPACED_DIGITS.sub(lambda m: _mask_phone(m) if len(re.sub(r"\D", "", m[0])) >= 9 else "***", masked)
+    masked = _NUMBER_IN_WORDS.sub("[NUMBER IN WORDS]", masked)
     masked = _PHONE_PATTERN.sub(_mask_phone, masked)
     masked = " ".join(masked.split())
     if len(masked) > max_length:
@@ -69,6 +80,8 @@ def sanitize_for_log(value: Any) -> Any:
                     sanitized[key] = f"***{item[-4:]}"
                 else:
                     sanitized[key] = "[REDACTED]"
+            elif lower_key in _NAME_KEYS:
+                sanitized[key] = f"{item[0]}***" if isinstance(item, str) and item else item
             elif lower_key in _SAFE_ID_KEYS:
                 sanitized[key] = item
             else:

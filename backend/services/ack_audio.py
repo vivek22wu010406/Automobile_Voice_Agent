@@ -1,4 +1,4 @@
-"""Cached acknowledgement audio ("Sure, let me check that for you.").
+"""Cached acknowledgement audio ("Certainly, let me check that for you.").
 
 Generated once with the configured Cartesia voice/settings, kept in memory, and persisted
 to a local cache file keyed by the synthesis parameters so restarts do not re-spend TTS
@@ -16,7 +16,7 @@ from backend.integrations.cartesia_client import CartesiaTTSClient
 
 logger = logging.getLogger(__name__)
 
-ACK_TEXT = "Sure, let me check that for you."
+ACK_TEXT = "Certainly, let me check that for you."
 DEFAULT_CACHE_DIR = PROJECT_ROOT / ".cache" / "ack_audio"
 
 
@@ -29,11 +29,13 @@ class AcknowledgementAudioCache:
         tts_client: CartesiaTTSClient,
         cache_dir: Path | None = DEFAULT_CACHE_DIR,
         text: str = ACK_TEXT,
+        language: str = "en",
     ) -> None:
         self._settings = settings
         self._tts = tts_client
         self._cache_dir = cache_dir
         self._text = text
+        self._language = language
         self._audio: bytes | None = None
         self._lock = asyncio.Lock()
 
@@ -78,7 +80,7 @@ class AcknowledgementAudioCache:
                 logger.info("[ACK_AUDIO] loaded from disk cache bytes=%d key=%s", len(self._audio), self.cache_key)
                 return self._audio
 
-            result = await self._tts.synthesize(text=self._text, language="en")
+            result = await self._tts.synthesize(text=self._text, language=self._language)
             self._audio = result.audio_bytes
             logger.info("[ACK_AUDIO] synthesized via Cartesia bytes=%d chars=%d", len(self._audio), len(self._text))
 

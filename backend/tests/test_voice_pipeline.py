@@ -125,6 +125,7 @@ def make_settings(
         CARTESIA_API_KEY=cartesia_key,
         DEALERSHIP_NAME="Apex Horizon Motors",
         DEALERSHIP_CITY="Bengaluru",
+        CARTESIA_SAMPLE_RATE=8000,
     )
 
 

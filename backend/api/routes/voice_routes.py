@@ -209,7 +209,7 @@ async def synthesize_speech(
 async def get_acknowledgement_audio(
     ack_cache: AcknowledgementAudioCache = Depends(get_ack_cache),
 ) -> Response:
-    """Return the cached "Sure, let me check that for you." WAV (synthesized at most once)."""
+    """Return the cached "Certainly, let me check that for you." WAV (synthesized at most once)."""
     try:
         audio = await ack_cache.get_audio()
     except TTSConfigurationError as exc:

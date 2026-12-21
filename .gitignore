@@ -9,3 +9,10 @@ venv/
 .cache/
 .env.*
 !.env.example
+data/*.db
+data/*.db-*
+# Results of scripts/voice_benchmark.py
+data/bench/
+# Local tool settings and undo copies
+.claude/
+.checkpoints/

@@ -21,16 +21,24 @@ async def realtime_voice_websocket(
     input_sample_rate: int = Query(default=16000),
     output_sample_rate: int | None = Query(default=None),
     voice_id: str | None = Query(default=None),
+    listen: bool = Query(default=True),
 ) -> None:
     """Full-duplex voice conversation channel.
 
     Inbound frames:
       - Binary frames: raw 16-bit mono little-endian PCM microphone audio (16 kHz or 8 kHz).
       - JSON text frames:
-          {"type": "barge_in", "turn_id": 1, "played_indices": [0]}
+          {"type": "barge_in", "turn_id": 1, "played_indices": [0], "last_fraction": 0.4}
+          {"type": "barge_in_suspect", "turn_id": 1}   a sound during playback; the page has paused the reply
+          {"type": "playback_done", "turn_id": 1}      no longer suspected: the page carried on or had finished
+          {"type": "playback_report", "turn_id": 1, "played_indices": [], "last_fraction": null}
           {"type": "speech_end"}
           {"type": "text_input", "text": "..."}
           {"type": "ping", "client_ts": 123.4}
+          {"type": "greeting_playback", "status": "completed" | "interrupted", "played_ms": 1800}
+
+    The server sends {"type": "greeting", text + audio} at most once per session. `listen=false` opens
+    the channel without speech recognition (no microphone available), just to deliver that greeting.
     """
     await websocket.accept()
     app = websocket.app
@@ -60,10 +68,16 @@ async def realtime_voice_websocket(
         input_sample_rate=input_sample_rate,
         output_sample_rate=output_sample_rate,
         voice_id=voice_id,
+        greeting=app.state.greeting,
+        fallbacks=app.state.spoken_fallbacks,
+        listen=listen,
     )
 
     try:
         await duplex.start()
+        if not listen and not await duplex.greeting_sent():
+            await websocket.close()  # Already greeted, or no audio: nothing to do on this channel.
+            return
         while True:
             message = await websocket.receive()
             msg_type = message.get("type")
@@ -84,20 +98,37 @@ async def realtime_voice_websocket(
                 if not isinstance(data, dict):
                     continue
                 ev_type = data.get("type")
-                if ev_type == "barge_in":
+                if ev_type in ("barge_in", "playback_report"):
                     played = data.get("played_indices")
                     played_list = [int(x) for x in played] if isinstance(played, list) else None
                     turn_ref = int(data["turn_id"]) if isinstance(data.get("turn_id"), int) else None
+                    fraction = data.get("last_fraction")
+                    fraction = float(fraction) if isinstance(fraction, (int, float)) else None
+                    if ev_type == "playback_report":
+                        if turn_ref is not None and played_list is not None:
+                            await duplex.report_playback(turn_ref, played_list, fraction)
+                        continue
                     await duplex.handle_barge_in(
                         interrupted_turn_id=turn_ref,
                         played_indices=played_list,
                         reason=str(data.get("reason") or "vad"),
                         preserve_unspoken_prefix=bool(data.get("preserve_unspoken_prefix", True)),
+                        last_fraction=fraction,
                     )
+                elif ev_type in ("barge_in_suspect", "playback_done"):
+                    if isinstance(data.get("turn_id"), int):
+                        act = duplex.suspect_barge_in if ev_type == "barge_in_suspect" else duplex.playback_done
+                        act(data["turn_id"])
                 elif ev_type in ("speech_end", "flush"):
                     await duplex.flush_stt()
                 elif ev_type == "text_input":
                     await duplex.submit_text_turn(str(data.get("text") or ""))
+                elif ev_type == "greeting_playback":
+                    played_ms = data.get("played_ms")
+                    duplex.report_greeting(
+                        completed=data.get("status") == "completed",
+                        played_ms=int(played_ms) if isinstance(played_ms, (int, float)) else None,
+                    )
                 elif ev_type == "ping":
                     await send_json({"type": "pong", "client_ts": data.get("client_ts")})
     except WebSocketDisconnect:

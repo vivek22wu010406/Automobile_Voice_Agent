@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import httpx
 
+from backend.agent.prompts import build_greeting
 from backend.config.settings import Settings
 from backend.integrations.cartesia_client import CartesiaTTSClient
 from backend.main import create_app
@@ -113,7 +114,7 @@ def test_greeting_endpoint_synthesizes_once_and_reuses_cache(tmp_path: Path) -> 
     settings = make_settings()
     http = httpx.AsyncClient(transport=httpx.MockTransport(counter.handler))
     tts = CartesiaTTSClient(settings=settings, http_client=http)
-    greeting_text = f"Hello! Welcome to {settings.dealership_name}. How may I assist you today?"
+    greeting_text = build_greeting(settings.dealership_name)
     app = create_app(
         settings=settings,
         cartesia_client=tts,
@@ -138,7 +139,6 @@ def test_frontend_plays_ack_in_parallel_with_request() -> None:
     app = create_app(settings=make_settings())
     html = TestClient(app).get("/").text
     assert "/api/v1/voice/ack" in html
-    assert "/api/v1/voice/greeting" in html
     # Request must be started before acknowledgement playback (independent processing).
     assert html.index("const requestPromise = fetch(") < html.index("const ack = playAcknowledgement()")
     # New Session must unlock AudioContext before awaiting fetch().

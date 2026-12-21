@@ -16,6 +16,7 @@ from sarvamai.types.realtime_audio_input import RealtimeAudioInput
 from sarvamai.types.realtime_flush import RealtimeFlush
 from sarvamai.types.realtime_ping import RealtimePing
 
+from backend.agent.vocabulary import build_stt_keyterms
 from backend.config.logging_utils import mask_sensitive_text
 from backend.config.settings import Settings
 
@@ -24,43 +25,9 @@ logger = logging.getLogger(__name__)
 # Sarvam realtime "fast" mode caps individual audio_input frames at 16,000 raw bytes.
 _MAX_REALTIME_PCM_CHUNK_BYTES = 6400  # 200 ms at 16 kHz mono 16-bit PCM
 
-DEALERSHIP_KEYTERMS: tuple[str, ...] = (
-    "Apex Horizon Motors",
-    "Indiranagar",
-    "Bengaluru",
-    "Hyundai",
-    "Creta",
-    "Venue",
-    "Tata",
-    "Nexon",
-    "Maruti Suzuki",
-    "Grand Vitara",
-    "SX",
-    "SX(O)",
-    "EX",
-    "Creative",
-    "Fearless",
-    "Zeta",
-    "Alpha+",
-    "IVT",
-    "DCT",
-    "AMT",
-    "e-CVT",
-    "Hybrid",
-    "Atlas White",
-    "Abyss Black",
-    "Titan Grey",
-    "Ranger Khaki",
-    "Robust Emerald",
-    "Fearless Purple",
-    "Pristine White",
-    "Nexa Blue",
-    "Arctic White",
-    "ex-showroom",
-    "on-road",
-    "lakh",
-    "lakhs",
-)
+# Default recognition bias: Hyundai models, Hyderabad localities and pricing terms (see vocabulary.py).
+# `SarvamSTTClient.configure_vocabulary()` replaces it with the dealership's own catalog at startup.
+DEALERSHIP_KEYTERMS: tuple[str, ...] = tuple(build_stt_keyterms("Hyundai"))
 
 
 class STTError(Exception):
@@ -331,12 +298,22 @@ class SarvamSTTClient:
     def __init__(self, settings: Settings, sdk_client: Any | None = None) -> None:
         self._settings = settings
         self._client = sdk_client
+        self._keyterms: tuple[str, ...] = DEALERSHIP_KEYTERMS
+        self._context_prompt: str | None = None
 
         if self._client is None and settings.has_sarvam_key():
             self._client = AsyncSarvamAI(
                 api_subscription_key=settings.sarvam_api_key.get_secret_value().strip(),
                 timeout=30.0,
             )
+
+    def configure_vocabulary(self, keyterms: list[str] | tuple[str, ...], context_prompt: str | None = None) -> None:
+        """Set the recognition bias (key terms, at most 50, or none) and the context prompt for new streams."""
+        self._keyterms = tuple(keyterms)[:50]
+        self._context_prompt = context_prompt or None
+        logger.info(
+            "[SARVAM_VOCABULARY] keyterms=%d context_prompt=%s", len(self._keyterms), bool(self._context_prompt)
+        )
 
     def _ensure_client(self) -> Any:
         if self._client is None:
@@ -416,14 +393,18 @@ class SarvamSTTClient:
         language_code: str | None = "auto",
         sample_rate: int | None = None,
         use_realtime: bool = True,
-        keyterms: tuple[str, ...] | list[str] = DEALERSHIP_KEYTERMS,
+        keyterms: tuple[str, ...] | list[str] | None = None,
     ) -> AsyncIterator[SarvamStreamingSession]:
         """Open a live streaming STT WebSocket session (realtime saaras:v4 with standard fallback)."""
         client = self._ensure_client()
         rate = sample_rate if sample_rate in (8000, 16000) else self._settings.stt_stream_sample_rate
         if rate not in (8000, 16000):
             rate = 16000
-        keyterms_json = json.dumps(list(keyterms)[:50]) if keyterms else None
+        terms = self._keyterms if keyterms is None else keyterms
+        keyterms_json = json.dumps(list(terms)[:50]) if terms else None
+        realtime_extra: dict[str, Any] = {}
+        if self._context_prompt:
+            realtime_extra["prompt"] = self._context_prompt
 
         if use_realtime and hasattr(client, "speech_to_text_realtime_streaming"):
             rt_lang = normalize_realtime_language_code(language_code)
@@ -446,6 +427,7 @@ class SarvamSTTClient:
                     silence_duration_ms=str(self._settings.stt_silence_duration_ms),
                     min_speech_duration_ms=str(self._settings.stt_min_speech_duration_ms),
                     keyterms=keyterms_json,
+                    **realtime_extra,
                 ) as ws:
                     session = SarvamStreamingSession(ws, mode="realtime", sample_rate=rate)
                     try:
